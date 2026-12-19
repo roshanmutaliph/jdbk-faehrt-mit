@@ -5,13 +5,14 @@ const ADMIN_CODE = '__ADMIN_CODE__'; // Code für den Lehrkraft-Bereich
 const TZ = 'Europe/Berlin';
 const SHEETS = {
   Users: ['id', 'token', 'name', 'klasse', 'place', 'u18', 'status', 'created'],
-  Offers: ['id', 'userId', 'place', 'days', 'arr', 'back', 'seats', 'free', 'active', 'created'],
+  Offers: ['id', 'userId', 'place', 'days', 'arr', 'back', 'seats', 'free', 'active', 'created', 'maxDet'],
   Bookings: ['id', 'offerId', 'riderId', 'driverId', 'day', 'dir', 'status', 'price', 'pick', 'start', 'end', 'created'],
   Cancels: ['bookingId', 'date', 'by', 'ts'],
   Messages: ['id', 'pair', 'from', 'text', 'ts'],
   Bills: ['key', 'status', 'via', 'updated'],
   Feedback: ['id', 'bookingId', 'date', 'from', 'about', 'kind', 'text', 'ts', 'status'],
-  Places: ['name', 'lat', 'lon', 'created']
+  Places: ['name', 'lat', 'lon', 'created'],
+  Routes: ['key', 'km', 'min', 'created']
 };
 
 function doGet() { return json({ ok: true, app: 'JDBK fährt mit' }); }
@@ -24,7 +25,7 @@ function doPost(e) {
 function json(o) { return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON); }
 
 // ---------- Tabelle ----------
-let _ss = null;
+let _ss = null; const _hdr = {};
 function ss() {
   if (_ss) return _ss;
   const p = PropertiesService.getScriptProperties();
@@ -42,7 +43,12 @@ function sh(name) {
     t.appendRow(SHEETS[name]); t.setFrozenRows(1);
     const def = s.getSheetByName('Tabellenblatt1') || s.getSheetByName('Sheet1');
     if (def && s.getSheets().length > 1) s.deleteSheet(def);
+  } else if (!_hdr[name]) {
+    // neue Spalten in bestehenden Tabellen ergänzen
+    const w = SHEETS[name].length, h = t.getRange(1, 1, 1, w).getValues()[0];
+    if (h.join('|') !== SHEETS[name].join('|')) { t.getRange(1, 1, 1, w).setValues([SHEETS[name]]); t.getRange(1, 1, t.getMaxRows(), w).setNumberFormat('@'); }
   }
+  _hdr[name] = 1;
   return t;
 }
 function rows(name) {
@@ -121,6 +127,7 @@ function takenMap(D) {
 function repriceGroup(D, offer, day, dir) {
   const group = D.Bookings.filter(b => b.offerId === offer.id && b.day === day && b.dir === dir && b.status === 'bestätigt');
   const users = {}; D.Users.forEach(u => users[u.id] = u);
+  ensureRoutes([offer.place, 'SCHOOL'].concat(group.map(b => users[b.riderId].place)));
   group.forEach(b => {
     const q = quote(offer, users[b.riderId].place, dir, group.length - 1);
     if (q && q.price < (+b.price || 0)) upd('Bookings', b._row, { price: q.price });
@@ -129,7 +136,21 @@ function repriceGroup(D, offer, day, dir) {
 
 // ---------- Eigene Orte ----------
 // Zusätzliche Wohnorte, die Nutzer*innen über die Ortssuche eintragen (auf ca. 1 km gerundet).
-function loadPlaces() { rows('Places').forEach(p => { if (!PLACES[p.name]) PLACES[p.name] = [+p.lat, +p.lon]; }); }
+function loadPlaces() {
+  rows('Places').forEach(p => { if (!PLACES[p.name]) PLACES[p.name] = [+p.lat, +p.lon]; });
+  rows('Routes').forEach(r => { ROUTES[r.key] = [+r.km, +r.min]; });
+}
+// Echte Straßenstrecken holen (OSRM) und in der Tabelle „Routes“ merken. Bei Fehlern bleibt die Schätzung.
+function ensureRoutes(names) {
+  names = names.filter((n, i) => ptOf(n) && names.indexOf(n) === i);
+  if (!missingPairs(names).length) return;
+  try {
+    const res = UrlFetchApp.fetch(routeTableUrl(names), { muteHttpExceptions: true });
+    if (res.getResponseCode() !== 200) return;
+    const added = storeTable(names, JSON.parse(res.getContentText()));
+    Object.keys(added).forEach(k => add('Routes', { key: k, km: added[k][0], min: added[k][1], created: now() }));
+  } catch (e) { }
+}
 function ensurePlace(q) {
   const name = clean(q.place, 40);
   if (!name) throw new Error('Bitte einen Wohnort angeben.');
@@ -177,7 +198,7 @@ const A = {
     const D = load(), t = today(), bills = computeBills(D, t), bd = badges(D, bills, t);
     const users = {};
     D.Users.forEach(u => { if (u.status !== 'gesperrt') users[u.id] = { id: u.id, name: u.name, klasse: u.klasse, place: u.place, badges: bd[u.id] || [] }; });
-    const offers = D.Offers.filter(o => o.active === 'ja' && users[o.userId]).map(o => ({ id: o.id, userId: o.userId, place: o.place, days: o.days.split(',').filter(Boolean), arr: o.arr, back: o.back, seats: +o.seats, free: o.free === 'ja' }));
+    const offers = D.Offers.filter(o => o.active === 'ja' && users[o.userId]).map(o => ({ id: o.id, userId: o.userId, place: o.place, days: o.days.split(',').filter(Boolean), arr: o.arr, back: o.back, seats: +o.seats, free: o.free === 'ja', maxDet: +o.maxDet || 10 }));
     const mine = D.Bookings.filter(b => b.riderId === me.id || b.driverId === me.id);
     const ids = {}; mine.forEach(b => ids[b.id] = 1);
     const cs = cancelSet(D);
@@ -196,6 +217,7 @@ const A = {
       msgs: D.Messages.filter(m => m.pair.split('|').indexOf(me.id) >= 0).slice(-400).map(m => ({ id: m.id, pair: m.pair, from: m.from, text: m.text, ts: m.ts })),
       bills: bills.filter(x => x.rider === me.id || x.driver === me.id),
       feedback: fb, today: t, cfg: CFG,
+      routes: ROUTES,
       places: D.Places.reduce((m, p) => { m[p.name] = [+p.lat, +p.lon]; return m; }, {})
     };
   },
@@ -209,7 +231,7 @@ const A = {
     const days = (q.days || []).filter(d => DAYS.indexOf(d) >= 0);
     if (!days.length) throw new Error('Bitte mindestens einen Wochentag wählen.');
     const place = ensurePlace(q);
-    add('Offers', { id: uid(), userId: me.id, place: place, days: DAYS.filter(d => days.indexOf(d) >= 0).join(','), arr: tm(q.arr), back: tm(q.back), seats: String(Math.min(4, Math.max(1, +q.seats || 1))), free: q.free ? 'ja' : '', active: 'ja', created: now() });
+    add('Offers', { id: uid(), userId: me.id, place: place, days: DAYS.filter(d => days.indexOf(d) >= 0).join(','), arr: tm(q.arr), back: tm(q.back), seats: String(Math.min(4, Math.max(1, +q.seats || 1))), free: q.free ? 'ja' : '', active: 'ja', created: now(), maxDet: String(DETOURS.indexOf(+q.maxDet) >= 0 ? +q.maxDet : 10) });
   },
   offer_end(me, q) {
     const o = rows('Offers').find(x => x.id === q.id && x.userId === me.id);
@@ -232,7 +254,9 @@ const A = {
     if (D.Bookings.some(b => b.offerId === o.id && b.riderId === me.id && b.day === q.day && b.dir === q.dir && (b.status === 'angefragt' || b.status === 'bestätigt'))) throw new Error('Diese Fahrt hast du schon angefragt.');
     const taken = takenMap(D)[o.id + '|' + q.day + '|' + q.dir] || 0;
     if (taken >= +o.seats) throw new Error('Diese Fahrt ist leider schon voll.');
+    ensureRoutes([o.place, me.place, 'SCHOOL']);
     const qt = quote(o, me.place, q.dir, taken);
+    if (!qt.fits) throw new Error(`Der Umweg (${qt.detMin} Min.) ist größer, als die fahrende Person anbietet (${qt.maxDet} Min.).`);
     add('Bookings', { id: uid(), offerId: o.id, riderId: me.id, driverId: o.userId, day: q.day, dir: q.dir, status: 'angefragt', price: qt.price, pick: qt.pick, start: '', end: '', created: now() });
     sysMsg(me.id, o.userId, `Neue Anfrage: ${DAYN[q.day]}, ${q.dir === 'hin' ? 'Hinweg' : 'Rückweg'}, ${q.dir === 'hin' ? 'Abholung' : 'Ankunft'} ca. ${qt.pick} in ${me.place}.`);
   },
@@ -245,6 +269,7 @@ const A = {
     const taken = takenMap(D)[o.id + '|' + b.day + '|' + b.dir] || 0;
     if (taken >= +o.seats) throw new Error('Alle Plätze sind schon vergeben.');
     const rider = D.Users.find(u => u.id === b.riderId);
+    ensureRoutes([o.place, rider.place, 'SCHOOL']);
     const qt = quote(o, rider.place, b.dir, taken);
     upd('Bookings', b._row, { status: 'bestätigt', start: today(), price: qt.price, pick: qt.pick });
     b.status = 'bestätigt'; b.price = String(qt.price);

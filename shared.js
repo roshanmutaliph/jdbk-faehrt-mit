@@ -1,7 +1,8 @@
 // Gemeinsame Logik für App und Backend (wird in Code.gs mit eingefügt).
 // Koordinaten sind ungefähre Ortsmitten. Entfernungen: Luftlinie x 1,3.
 var SCHOOL = [50.9615, 6.933]; // Joseph-DuMont-Berufskolleg, Escher Str. 217
-var CFG = { ppk: 0.10, cap: 0.20, det: 6, win: 30, speed: 28 };
+var CFG = { ppk: 0.10, cap: 0.20, win: 30, speed: 28 };
+var DETOURS = [3, 5, 10, 15, 20]; // Auswahl für den maximalen Umweg der Fahrenden (Minuten)
 var DAYS = ['Mo', 'Di', 'Mi', 'Do', 'Fr'];
 var DAYN = { Mo: 'Montag', Di: 'Dienstag', Mi: 'Mittwoch', Do: 'Donnerstag', Fr: 'Freitag' };
 var PLACES = {
@@ -27,19 +28,55 @@ function kmBetween(a, b) { return Math.hypot((b[1] - a[1]) * 70, (b[0] - a[0]) *
 function mins(t) { var p = String(t).split(':'); return (+p[0]) * 60 + (+p[1] || 0); }
 function fmtT(m) { m = ((m % 1440) + 1440) % 1440; return String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0'); }
 function ymd(d) { return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
+// ---------- Strecken ----------
+// ROUTES enthält echte Straßenstrecken (OSRM/OpenStreetMap): Schlüssel "A|B" (alphabetisch) -> [km, Minuten].
+// Fehlt eine Strecke, wird geschätzt: Luftlinie x 1,3 bei 28 km/h.
+var ROUTES = {};
+var ROUTE_SERVER = 'https://router.project-osrm.org';
+function ptOf(n) { return n === 'SCHOOL' ? SCHOOL : PLACES[n]; }
+function rkey(a, b) { return a < b ? a + '|' + b : b + '|' + a; }
+function legOf(a, b) {
+  if (a === b) return { km: 0, min: 0, real: true };
+  var r = ROUTES[rkey(a, b)];
+  if (r) return { km: +r[0], min: +r[1], real: true };
+  var km = kmBetween(ptOf(a), ptOf(b));
+  return { km: km, min: km / CFG.speed * 60, real: false };
+}
+// Fehlende Strecken zwischen den genannten Orten als OSRM-Tabellenabfrage (eine Anfrage für alle Paare).
+function routeTableUrl(names) {
+  return ROUTE_SERVER + '/table/v1/driving/' + names.map(function (n) { var p = ptOf(n); return p[1] + ',' + p[0]; }).join(';') + '?annotations=distance,duration';
+}
+function missingPairs(names) {
+  var out = [];
+  for (var i = 0; i < names.length; i++) for (var j = i + 1; j < names.length; j++) if (names[i] !== names[j] && !ROUTES[rkey(names[i], names[j])]) out.push([names[i], names[j]]);
+  return out;
+}
+function storeTable(names, t) {
+  var added = {};
+  if (!t || t.code !== 'Ok') return added;
+  for (var i = 0; i < names.length; i++) for (var j = i + 1; j < names.length; j++) {
+    var d1 = t.distances[i][j], d2 = t.distances[j][i], s1 = t.durations[i][j], s2 = t.durations[j][i];
+    if (d1 == null || s1 == null) continue;
+    var km = Math.round(((d1 + (d2 == null ? d1 : d2)) / 2) / 100) / 10, min = Math.round(((s1 + (s2 == null ? s1 : s2)) / 2) / 60);
+    var k = rkey(names[i], names[j]);
+    if (!ROUTES[k]) { ROUTES[k] = [km, min]; added[k] = ROUTES[k]; }
+  }
+  return added;
+}
 // Preis, Umweg und Abholzeit für eine Mitfahrt. taken = bereits bestätigte Mitfahrende (ohne die neue Person).
 function quote(offer, riderPlace, dir, taken) {
-  var h = PLACES[offer.place], r = PLACES[riderPlace], S = SCHOOL;
-  if (!h || !r) return null;
-  var direct = kmBetween(h, S), viaR = kmBetween(h, r) + kmBetween(r, S);
-  var det = Math.max(0, viaR - direct), shared = kmBetween(r, S);
-  var drive = Math.round(shared / CFG.speed * 60) + 3;
+  if (!ptOf(offer.place) || !ptOf(riderPlace)) return null;
+  var hS = legOf(offer.place, 'SCHOOL'), hr = legOf(offer.place, riderPlace), rS = legOf(riderPlace, 'SCHOOL');
+  var det = Math.max(0, hr.km + rS.km - hS.km), detMin = Math.max(0, Math.round(hr.min + rS.min - hS.min));
+  var shared = rS.km, viaR = hr.km + rS.km;
+  var drive = Math.round(rS.min) + 3;
   var pick = dir === 'hin' ? fmtT(mins(offer.arr) - drive) : fmtT(mins(offer.back) + drive);
   var riders = (taken || 0) + 1, capPer = viaR * CFG.cap / riders, want = shared * CFG.ppk;
   var free = offer.free === true || offer.free === 'ja';
   var capped = !free && want > capPer;
   var price = free ? 0 : Math.floor(Math.min(want, capPer) * 10) / 10;
-  return { det: det, detMin: Math.round(det / 30 * 60), price: price, pick: pick, capped: capped, riders: riders, shared: shared };
+  var maxDet = +offer.maxDet || 10;
+  return { det: det, detMin: detMin, maxDet: maxDet, fits: detMin <= maxDet, price: price, pick: pick, capped: capped, riders: riders, shared: shared, real: hS.real && hr.real && rS.real };
 }
 // Alle Termine (JJJJ-MM-TT) eines Wochentags zwischen from und to, jeweils einschließlich.
 function occurrences(dayName, from, to) {

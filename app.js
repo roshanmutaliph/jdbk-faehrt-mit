@@ -32,7 +32,23 @@
     if (!j.ok) throw new Error(j.error || 'Unbekannter Fehler');
     return j;
   }
-  async function refresh() { S = await call('state'); Object.assign(PLACES, S.places || {}); render(); }
+  function absorb(j) { S = j; Object.assign(PLACES, S.places || {}); Object.assign(ROUTES, S.routes || {}); }
+  async function refresh() { absorb(await call('state')); render(); }
+  // Fehlende Straßenstrecken für die Suche direkt bei OSRM holen (eine Anfrage), danach neu zeichnen.
+  try { Object.assign(ROUTES, JSON.parse(LS.get('jdbk_routes') || '{}')); } catch (e) { }
+  let routing = false;
+  async function loadRoutes(names) {
+    names = names.filter((n, i) => ptOf(n) && names.indexOf(n) === i);
+    if (routing || !missingPairs(names).length || names.length > 90) return;
+    routing = true;
+    try {
+      const t = await fetch(routeTableUrl(names)).then(r => r.json());
+      storeTable(names, t);
+      const keep = {}; Object.keys(ROUTES).forEach(k => keep[k] = ROUTES[k]); LS.set('jdbk_routes', JSON.stringify(keep));
+    } catch (e) { }
+    routing = false;
+    if (UI.tab === 'suchen') render();
+  }
   async function act(action, data, okText) {
     if (UI.busy) return;
     UI.busy = true; document.body.style.cursor = 'progress';
@@ -148,14 +164,16 @@
   V.suchen = function () {
     const q = UI.q || (UI.q = { from: S.me.place, day: DAYS[Math.max(0, Math.min(4, new Date().getDay() - 1))], dir: 'hin', time: '07:45' });
     const res = [];
+    const dayOffers = S.offers.filter(o => o.userId !== S.me.id && o.days.indexOf(q.day) >= 0);
+    loadRoutes([q.from, 'SCHOOL'].concat(dayOffers.map(o => o.place)));
     S.offers.forEach(o => {
       if (o.userId === S.me.id || o.days.indexOf(q.day) < 0) return;
       const taken = S.taken[o.id + '|' + q.day + '|' + q.dir] || 0;
-      const m = quote(o, q.from, q.dir, taken); if (!m || m.det > CFG.det) return;
+      const m = quote(o, q.from, q.dir, taken); if (!m || !m.fits) return;
       const t = q.dir === 'hin' ? o.arr : o.back;
       const diff = q.dir === 'hin' ? mins(q.time) - mins(t) : mins(t) - mins(q.time);
       if (diff < 0 || diff > CFG.win) return;
-      res.push(Object.assign(m, { o, taken, full: taken >= o.seats, score: m.det * 2 + diff / 5 }));
+      res.push(Object.assign(m, { o, taken, full: taken >= o.seats, score: m.detMin * 2 + diff / 5 }));
     });
     res.sort((a, b) => a.full - b.full || a.score - b.score);
     let h = `<h2>Mitfahrt suchen</h2><div class="f">
@@ -163,13 +181,13 @@
       <div class="f2"><label>Tag<select id="q-day">${DAYS.map(d => `<option value="${d}"${d === q.day ? ' selected' : ''}>${DAYN[d]}</option>`).join('')}</select></label>
       <label>${q.dir === 'hin' ? 'Ankunft spätestens' : 'Unterricht endet'}<input type="time" id="q-time" value="${q.time}"></label></div>
       <div class="seg"><button data-act="dir" data-id="hin" class="${q.dir === 'hin' ? 'on' : ''}">Hinweg</button><button data-act="dir" data-id="rueck" class="${q.dir === 'rueck' ? 'on' : ''}">Rückweg</button></div></div>
-      <p class="mut">${res.length} passende Fahrt${res.length === 1 ? '' : 'en'} · Umweg bis ${CFG.det} km · Zeitfenster ${CFG.win} Min.</p>`;
+      <p class="mut">${res.length} passende Fahrt${res.length === 1 ? '' : 'en'} · Umweg so groß, wie die Fahrenden es erlauben · Zeitfenster ${CFG.win} Min.${missingPairs([q.from, 'SCHOOL'].concat(dayOffers.map(o => o.place)).filter(ptOf)).length ? ' · Straßenrouten werden berechnet …' : ''}</p>`;
     h += res.map((m, i) => {
       const d = U(m.o.userId);
       const mineB = S.bookings.find(b => b.offerId === m.o.id && b.riderId === S.me.id && b.day === q.day && b.dir === q.dir && (b.status === 'angefragt' || b.status === 'bestätigt'));
       const btn = mineB ? `<button disabled>${mineB.status === 'bestätigt' ? 'bestätigt' : 'angefragt'}</button>` : m.full ? '<button disabled>voll</button>' : S.me.status !== 'aktiv' ? '<button disabled>erst nach Freigabe</button>' : `<button class="pri" data-act="book" data-id="${m.o.id}">Anfragen</button>`;
       return `<div class="card"><div class="row"><b>${esc(d.name)} <span class="mut" style="font-weight:600">${esc(d.klasse)}</span></b>${i === 0 && !m.full ? '<span class="tag pend">beste Wahl</span>' : ''}</div>${bdgs(d.badges)}
-        <p class="mut">${q.dir === 'hin' ? 'Abholung' : 'Ankunft bei dir'} ca. ${m.pick} · Umweg +${km1(m.det)} km (+${m.detMin} Min.) · fährt ab ${esc(m.o.place)}</p>
+        <p class="mut">${q.dir === 'hin' ? 'Abholung' : 'Ankunft bei dir'} ca. ${m.pick} · Umweg für ${esc(d.name.split(' ')[0])}: +${m.detMin} Min. (${km1(m.det)} km, erlaubt bis ${m.maxDet} Min.) · fährt ab ${esc(m.o.place)}${m.real ? '' : ' · geschätzt'}</p>
         <p style="margin:4px 0"><b>${m.price ? money(m.price) + ' pro Fahrt' : 'kostenlos'}</b> · ${m.o.seats - m.taken} von ${m.o.seats} Plätzen frei</p>
         ${m.capped ? `<p class="mut">Gedeckelt: ${m.riders} Mitfahrende teilen sich höchstens ${money(CFG.cap)} pro km.</p>` : ''}
         <div class="acts">${btn}<button class="ghost" data-act="chat" data-id="${m.o.userId}">Frage stellen</button></div></div>`;
@@ -181,18 +199,19 @@
     const me = S.me, mine = S.offers.filter(o => o.userId === me.id);
     let h = `<h2>Fahrt anbieten</h2>`;
     if (me.u18) return h + `<div class="card soft"><b>Erst ab 18</b><p class="mut">Fahrten anbieten können nur volljährige Schüler*innen. Mitfahren kannst du nach der Freigabe trotzdem.</p></div>`;
-    const d = UI.draft || (UI.draft = { place: me.place, days: ['Mo', 'Di', 'Mi', 'Do', 'Fr'], arr: '07:40', back: '15:30', seats: '3', free: false });
+    const d = UI.draft || (UI.draft = { place: me.place, days: ['Mo', 'Di', 'Mi', 'Do', 'Fr'], arr: '07:40', back: '15:30', seats: '3', free: false, maxDet: '10' });
     h += `<div class="f">
       ${placeField('d-place', d.place, 'Startort')}
       <div><p style="font-size:14px;font-weight:600;margin:0 0 4px">Wochentage</p><div class="days">${DAYS.map(x => `<button data-act="dday" data-id="${x}" class="${d.days.indexOf(x) >= 0 ? 'on' : ''}">${x}</button>`).join('')}</div></div>
       <div class="f2"><label>Ankunft an der Schule<input type="time" id="d-arr" value="${d.arr}"></label><label>Rückfahrt ab Schule<input type="time" id="d-back" value="${d.back}"></label></div>
       <div class="f2"><label>Freie Plätze<select id="d-seats">${[1, 2, 3, 4].map(n => `<option${String(n) === d.seats ? ' selected' : ''}>${n}</option>`).join('')}</select></label>
       <label class="chk" style="align-self:end;min-height:44px"><input type="checkbox" id="d-free"${d.free ? ' checked' : ''}> kostenlos mitnehmen</label></div>
+      <label>Wie viel Umweg ist für dich okay?<select id="d-maxdet">${DETOURS.map(n => `<option value="${n}"${String(n) === String(d.maxDet) ? ' selected' : ''}>bis ${n} Minuten${n === 3 ? ' (nur direkt auf meinem Weg)' : ''}</option>`).join('')}</select></label>
       <button class="pri" data-act="offer">Angebot veröffentlichen</button>
       <p class="note">Der Preis pro Mitfahrt wird automatisch berechnet (${money(CFG.ppk)} pro km Strecke der Mitfahrenden, alle zusammen höchstens ${money(CFG.cap)} pro gefahrenem km).</p></div>`;
     if (mine.length) h += `<h3>Deine Angebote</h3>` + mine.map(o => {
       const n = S.bookings.filter(b => b.offerId === o.id && b.status === 'bestätigt').length;
-      return `<div class="card"><div class="row"><b>${o.days.join(', ')}</b><span class="tag">${o.seats} Plätze</span></div><p class="mut">ab ${esc(o.place)} · Ankunft ${o.arr} · Rückfahrt ${o.back} · ${o.free ? 'kostenlos' : 'mit Kostenbeteiligung'} · ${n} feste Mitfahrt${n === 1 ? '' : 'en'}</p><div class="acts"><button class="ghost" data-act="offerend" data-id="${o.id}">Angebot beenden</button></div></div>`;
+      return `<div class="card"><div class="row"><b>${o.days.join(', ')}</b><span class="tag">${o.seats} Plätze</span></div><p class="mut">ab ${esc(o.place)} · Ankunft ${o.arr} · Rückfahrt ${o.back} · Umweg bis ${o.maxDet} Min. · ${o.free ? 'kostenlos' : 'mit Kostenbeteiligung'} · ${n} feste Mitfahrt${n === 1 ? '' : 'en'}</p><div class="acts"><button class="ghost" data-act="offerend" data-id="${o.id}">Angebot beenden</button></div></div>`;
     }).join('');
     return h;
   };
@@ -379,6 +398,7 @@
     else if (i === 'd-back') UI.draft.back = t.value;
     else if (i === 'd-seats') UI.draft.seats = t.value;
     else if (i === 'd-free') UI.draft.free = t.checked;
+    else if (i === 'd-maxdet') UI.draft.maxDet = t.value;
   });
   document.addEventListener('keydown', e => {
     if (e.key === 'Enter' && /-q$/.test(e.target.id)) { e.preventDefault(); placeSearch(e.target.id.slice(0, -2)); return; }
@@ -389,7 +409,7 @@
   setInterval(() => {
     if (!token || !S || document.hidden || UI.busy || location.hash === '#lehrkraft') return;
     const a = document.activeElement; if (a && /INPUT|TEXTAREA|SELECT/.test(a.tagName)) return;
-    call('state').then(j => { S = j; Object.assign(PLACES, S.places || {}); render(); }).catch(() => { });
+    call('state').then(j => { absorb(j); render(); }).catch(() => { });
   }, 20000);
 
   async function boot() {

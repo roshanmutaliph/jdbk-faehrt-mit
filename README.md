@@ -17,5 +17,6 @@ Mitfahr-App für das Joseph-DuMont-Berufskolleg in Köln: Schüler*innen bieten 
 
 ## Regeln im Code
 - Preis: 0,10 € pro km Strecke der Mitfahrenden; alle Mitfahrenden zusammen höchstens 0,20 € pro gefahrenem km (gesetzliche Grenze für genehmigungsfreie Mitnahme).
-- Umweg bis 6 km, Zeitfenster 30 Minuten. Werte in `shared.js` (`CFG`).
-- Orte sind ungefähre Ortsmitten; Entfernungen = Luftlinie × 1,3.
+- Umweg: legt jede fahrende Person selbst fest (3–20 Minuten). Zeitfenster 30 Minuten. Werte in `shared.js` (`CFG`, `DETOURS`).
+- Orte sind ungefähre Ortsmitten (eigene Orte über OpenStreetMap-Suche, auf ~1 km gerundet).
+- Strecken: echte Straßenrouten über OSRM (router.project-osrm.org, Demo-Server – für den Echtbetrieb eigenen Dienst oder openrouteservice nutzen); gespeichert in der Tabelle „Routes“. Fällt der Dienst aus: Luftlinie × 1,3.
