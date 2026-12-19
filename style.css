@@ -1,3 +1,7 @@
+@font-face{font-family:Manrope;font-style:normal;font-weight:400;font-display:swap;src:url(fonts/manrope-latin-400-normal.woff2) format('woff2')}
+@font-face{font-family:Manrope;font-style:normal;font-weight:600;font-display:swap;src:url(fonts/manrope-latin-600-normal.woff2) format('woff2')}
+@font-face{font-family:Manrope;font-style:normal;font-weight:700;font-display:swap;src:url(fonts/manrope-latin-700-normal.woff2) format('woff2')}
+@font-face{font-family:Manrope;font-style:normal;font-weight:800;font-display:swap;src:url(fonts/manrope-latin-800-normal.woff2) format('woff2')}
 :root{color-scheme:light dark;--bg:light-dark(#f4f7fb,#0b1220);--ink:light-dark(#0f1a2a,#e8eef7);--mut:light-dark(#56677c,#9fb0c6);--line:light-dark(#d9e1ec,#243449);--card:light-dark(#ffffff,#111b2b);--soft:light-dark(#eef3fa,#142238);--blue:#0b3a6e;--blue2:light-dark(#0b3a6e,#5d9be0);--acc:#ffd84a;--ok:light-dark(#1d6f45,#6fd39c);--warn:light-dark(#a3360f,#ff9a6e)}
 *{box-sizing:border-box;min-width:0}
 [hidden]{display:none!important}

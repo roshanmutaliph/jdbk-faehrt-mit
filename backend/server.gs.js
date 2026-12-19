@@ -141,13 +141,27 @@ function loadPlaces() {
   rows('Routes').forEach(r => { ROUTES[r.key] = [+r.km, +r.min]; });
 }
 // Echte Straßenstrecken holen (OSRM) und in der Tabelle „Routes“ merken. Bei Fehlern bleibt die Schätzung.
+// Mit Schlüssel in den Skripteigenschaften (ORS_KEY) wird openrouteservice (HeiGIT, Heidelberg) genutzt, sonst der OSRM-Demoserver.
+function fetchTable(names) {
+  const key = PropertiesService.getScriptProperties().getProperty('ORS_KEY');
+  if (key) {
+    const res = UrlFetchApp.fetch('https://api.openrouteservice.org/v2/matrix/driving-car', {
+      method: 'post', contentType: 'application/json', headers: { Authorization: key }, muteHttpExceptions: true,
+      payload: JSON.stringify({ locations: names.map(n => { const p = ptOf(n); return [p[1], p[0]]; }), metrics: ['distance', 'duration'] })
+    });
+    if (res.getResponseCode() !== 200) return null;
+    const j = JSON.parse(res.getContentText());
+    return { code: 'Ok', distances: j.distances, durations: j.durations };
+  }
+  const res = UrlFetchApp.fetch(routeTableUrl(names), { muteHttpExceptions: true });
+  return res.getResponseCode() === 200 ? JSON.parse(res.getContentText()) : null;
+}
 function ensureRoutes(names) {
   names = names.filter((n, i) => ptOf(n) && names.indexOf(n) === i);
   if (!missingPairs(names).length) return;
   try {
-    const res = UrlFetchApp.fetch(routeTableUrl(names), { muteHttpExceptions: true });
-    if (res.getResponseCode() !== 200) return;
-    const added = storeTable(names, JSON.parse(res.getContentText()));
+    const t = fetchTable(names); if (!t) return;
+    const added = storeTable(names, t);
     Object.keys(added).forEach(k => add('Routes', { key: k, km: added[k][0], min: added[k][1], created: now() }));
   } catch (e) { }
 }
@@ -220,6 +234,14 @@ const A = {
       routes: ROUTES,
       places: D.Places.reduce((m, p) => { m[p.name] = [+p.lat, +p.lon]; return m; }, {})
     };
+  },
+  // Strecken für die Suche: die App fragt über das Backend, damit der Routing-Dienst keine Schüler-IP sieht.
+  routes(me, q) {
+    const names = (q.names || []).filter((n, i, a) => ptOf(n) && a.indexOf(n) === i).slice(0, 40);
+    ensureRoutes(names);
+    const out = {};
+    for (let i = 0; i < names.length; i++) for (let j = i + 1; j < names.length; j++) { const k = rkey(names[i], names[j]); if (ROUTES[k]) out[k] = ROUTES[k]; }
+    return { routes: out };
   },
   profile_place(me, q) {
     const place = ensurePlace(q);

@@ -19,4 +19,9 @@ Mitfahr-App für das Joseph-DuMont-Berufskolleg in Köln: Schüler*innen bieten 
 - Preis: 0,10 € pro km Strecke der Mitfahrenden; alle Mitfahrenden zusammen höchstens 0,20 € pro gefahrenem km (gesetzliche Grenze für genehmigungsfreie Mitnahme).
 - Umweg: legt jede fahrende Person selbst fest (3–20 Minuten). Zeitfenster 30 Minuten. Werte in `shared.js` (`CFG`, `DETOURS`).
 - Orte sind ungefähre Ortsmitten (eigene Orte über OpenStreetMap-Suche, auf ~1 km gerundet).
-- Strecken: echte Straßenrouten über OSRM (router.project-osrm.org, Demo-Server – für den Echtbetrieb eigenen Dienst oder openrouteservice nutzen); gespeichert in der Tabelle „Routes“. Fällt der Dienst aus: Luftlinie × 1,3.
+- Strecken: echte Straßenrouten – mit Schlüssel `ORS_KEY` in den Skripteigenschaften über openrouteservice (HeiGIT, Heidelberg), sonst über OSRM (router.project-osrm.org, Demo-Server – für den Echtbetrieb eigenen Dienst oder openrouteservice nutzen); gespeichert in der Tabelle „Routes“. Fällt der Dienst aus: Luftlinie × 1,3.
+
+## openrouteservice-Schlüssel hinterlegen
+1. Kostenloses Konto auf openrouteservice.org (möglichst mit Schuladresse), Standard-Schlüssel erzeugen.
+2. Apps-Script-Projekt → Projekteinstellungen (Zahnrad) → Skripteigenschaften → Eigenschaft `ORS_KEY` mit dem Schlüssel anlegen.
+3. Keine neue Bereitstellung nötig; ab dem nächsten Aufruf werden neue Strecken über openrouteservice berechnet.

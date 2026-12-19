@@ -36,14 +36,15 @@
   async function refresh() { absorb(await call('state')); render(); }
   // Fehlende Straßenstrecken für die Suche direkt bei OSRM holen (eine Anfrage), danach neu zeichnen.
   try { Object.assign(ROUTES, JSON.parse(LS.get('jdbk_routes') || '{}')); } catch (e) { }
-  let routing = false;
+  let routing = false; const tried = {};
   async function loadRoutes(names) {
     names = names.filter((n, i) => ptOf(n) && names.indexOf(n) === i);
-    if (routing || !missingPairs(names).length || names.length > 90) return;
-    routing = true;
+    const tk = names.slice().sort().join('|');
+    if (routing || tried[tk] || !missingPairs(names).length || names.length > 40) return;
+    routing = true; tried[tk] = 1;
     try {
-      const t = await fetch(routeTableUrl(names)).then(r => r.json());
-      storeTable(names, t);
+      const j = await call('routes', { names });
+      Object.assign(ROUTES, j.routes || {});
       const keep = {}; Object.keys(ROUTES).forEach(k => keep[k] = ROUTES[k]); LS.set('jdbk_routes', JSON.stringify(keep));
     } catch (e) { }
     routing = false;
@@ -181,7 +182,7 @@
       <div class="f2"><label>Tag<select id="q-day">${DAYS.map(d => `<option value="${d}"${d === q.day ? ' selected' : ''}>${DAYN[d]}</option>`).join('')}</select></label>
       <label>${q.dir === 'hin' ? 'Ankunft spätestens' : 'Unterricht endet'}<input type="time" id="q-time" value="${q.time}"></label></div>
       <div class="seg"><button data-act="dir" data-id="hin" class="${q.dir === 'hin' ? 'on' : ''}">Hinweg</button><button data-act="dir" data-id="rueck" class="${q.dir === 'rueck' ? 'on' : ''}">Rückweg</button></div></div>
-      <p class="mut">${res.length} passende Fahrt${res.length === 1 ? '' : 'en'} · Umweg so groß, wie die Fahrenden es erlauben · Zeitfenster ${CFG.win} Min.${missingPairs([q.from, 'SCHOOL'].concat(dayOffers.map(o => o.place)).filter(ptOf)).length ? ' · Straßenrouten werden berechnet …' : ''}</p>`;
+      <p class="mut">${res.length} passende Fahrt${res.length === 1 ? '' : 'en'} · Umweg so groß, wie die Fahrenden es erlauben · Zeitfenster ${CFG.win} Min.${routing ? ' · Straßenrouten werden berechnet …' : ''}</p>`;
     h += res.map((m, i) => {
       const d = U(m.o.userId);
       const mineB = S.bookings.find(b => b.offerId === m.o.id && b.riderId === S.me.id && b.day === q.day && b.dir === q.dir && (b.status === 'angefragt' || b.status === 'bestätigt'));
