@@ -10,7 +10,8 @@ const SHEETS = {
   Cancels: ['bookingId', 'date', 'by', 'ts'],
   Messages: ['id', 'pair', 'from', 'text', 'ts'],
   Bills: ['key', 'status', 'via', 'updated'],
-  Feedback: ['id', 'bookingId', 'date', 'from', 'about', 'kind', 'text', 'ts', 'status']
+  Feedback: ['id', 'bookingId', 'date', 'from', 'about', 'kind', 'text', 'ts', 'status'],
+  Places: ['name', 'lat', 'lon', 'created']
 };
 
 function doGet() { return json({ ok: true, app: 'JDBK fährt mit' }); }
@@ -126,10 +127,26 @@ function repriceGroup(D, offer, day, dir) {
   });
 }
 
+// ---------- Eigene Orte ----------
+// Zusätzliche Wohnorte, die Nutzer*innen über die Ortssuche eintragen (auf ca. 1 km gerundet).
+function loadPlaces() { rows('Places').forEach(p => { if (!PLACES[p.name]) PLACES[p.name] = [+p.lat, +p.lon]; }); }
+function ensurePlace(q) {
+  const name = clean(q.place, 40);
+  if (!name) throw new Error('Bitte einen Wohnort angeben.');
+  if (PLACES[name]) return name;
+  const lat = Math.round(+q.lat * 100) / 100, lon = Math.round(+q.lon * 100) / 100;
+  if (!isFinite(lat) || !isFinite(lon) || !lat || !lon) throw new Error('Bitte den Ort über die Ortssuche auswählen.');
+  if (kmBetween(SCHOOL, [lat, lon]) > 110) throw new Error('Dieser Ort ist zu weit von der Schule entfernt.');
+  add('Places', { name: name, lat: lat, lon: lon, created: now() });
+  PLACES[name] = [lat, lon];
+  return name;
+}
+
 // ---------- Anfragen ----------
 function handle(q) {
   const lock = LockService.getScriptLock(); lock.waitLock(20000);
   try {
+    loadPlaces();
     if (q.action === 'register') return register(q);
     if (q.action === 'admin') return admin(q);
     const me = rows('Users').find(u => u.token && u.token === String(q.token || ''));
@@ -142,8 +159,9 @@ function handle(q) {
 }
 function register(q) {
   if (String(q.code || '').trim().toUpperCase() !== JOIN_CODE.toUpperCase()) throw new Error('Der Zugangscode stimmt nicht.');
-  const name = clean(q.name, 40), kl = clean(q.klasse, 12), place = clean(q.place, 40);
-  if (!name || !kl || !PLACES[place]) throw new Error('Bitte Name, Klasse und Wohnort angeben.');
+  const name = clean(q.name, 40), kl = clean(q.klasse, 12);
+  if (!name || !kl) throw new Error('Bitte Name, Klasse und Wohnort angeben.');
+  const place = ensurePlace(q);
   const u = { id: uid(), token: Utilities.getUuid() + Utilities.getUuid(), name: name, klasse: kl, place: place, u18: q.u18 ? 'ja' : '', status: q.u18 ? 'wartet' : 'aktiv', created: now() };
   add('Users', u);
   return { ok: true, token: u.token };
@@ -177,16 +195,21 @@ const A = {
       cancels: D.Cancels.filter(c => ids[c.bookingId]).map(c => ({ bookingId: c.bookingId, date: c.date, by: c.by })),
       msgs: D.Messages.filter(m => m.pair.split('|').indexOf(me.id) >= 0).slice(-400).map(m => ({ id: m.id, pair: m.pair, from: m.from, text: m.text, ts: m.ts })),
       bills: bills.filter(x => x.rider === me.id || x.driver === me.id),
-      feedback: fb, today: t, cfg: CFG
+      feedback: fb, today: t, cfg: CFG,
+      places: D.Places.reduce((m, p) => { m[p.name] = [+p.lat, +p.lon]; return m; }, {})
     };
+  },
+  profile_place(me, q) {
+    const place = ensurePlace(q);
+    upd('Users', me._row, { place: place });
   },
   offer_create(me, q) {
     if (me.u18 === 'ja') throw new Error('Fahrten anbieten ist erst ab 18 möglich.');
     needActive(me);
     const days = (q.days || []).filter(d => DAYS.indexOf(d) >= 0);
     if (!days.length) throw new Error('Bitte mindestens einen Wochentag wählen.');
-    if (!PLACES[q.place]) throw new Error('Bitte einen Startort wählen.');
-    add('Offers', { id: uid(), userId: me.id, place: q.place, days: DAYS.filter(d => days.indexOf(d) >= 0).join(','), arr: tm(q.arr), back: tm(q.back), seats: String(Math.min(4, Math.max(1, +q.seats || 1))), free: q.free ? 'ja' : '', active: 'ja', created: now() });
+    const place = ensurePlace(q);
+    add('Offers', { id: uid(), userId: me.id, place: place, days: DAYS.filter(d => days.indexOf(d) >= 0).join(','), arr: tm(q.arr), back: tm(q.back), seats: String(Math.min(4, Math.max(1, +q.seats || 1))), free: q.free ? 'ja' : '', active: 'ja', created: now() });
   },
   offer_end(me, q) {
     const o = rows('Offers').find(x => x.id === q.id && x.userId === me.id);

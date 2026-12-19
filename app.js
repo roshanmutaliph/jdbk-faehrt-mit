@@ -32,7 +32,7 @@
     if (!j.ok) throw new Error(j.error || 'Unbekannter Fehler');
     return j;
   }
-  async function refresh() { S = await call('state'); render(); }
+  async function refresh() { S = await call('state'); Object.assign(PLACES, S.places || {}); render(); }
   async function act(action, data, okText) {
     if (UI.busy) return;
     UI.busy = true; document.body.style.cursor = 'progress';
@@ -47,7 +47,43 @@
   const U = id => (S && S.users[id]) || { id, name: 'Unbekannt', klasse: '', place: '', badges: [] };
   const offer = id => S.offers.find(o => o.id === id);
   const bdgs = l => l && l.length ? `<div class="bdgs">${l.map(b => `<span class="bdg">${esc(b)}</span>`).join('')}</div>` : '';
-  const placeOpts = sel => Object.keys(PLACES).map(p => `<option${p === sel ? ' selected' : ''}>${esc(p)}</option>`).join('');
+  const placeOpts = sel => Object.keys(PLACES).sort((a, b) => a.localeCompare(b, 'de')).map(p => `<option${p === sel ? ' selected' : ''}>${esc(p)}</option>`).join('') + '<option value="__other">Anderer Ort … (eintippen)</option>';
+  // Ortsfeld mit Ortssuche (OpenStreetMap) für Orte, die nicht in der Liste stehen
+  const placeField = (id, sel, label, extra) => `<label>${label}<select id="${id}"${extra || ''}>${placeOpts(sel)}</select></label>
+    <div class="card soft" id="${id}-finder" hidden><b>Anderen Ort suchen</b><p class="mut">Ort oder Stadtteil eintippen, z. B. „Brauweiler“ oder „Köln-Heimersdorf“. Gespeichert wird nur die ungefähre Lage (ca. 1 km).</p>
+      <div class="send" style="position:static;padding:0"><input id="${id}-q" placeholder="Ort oder Stadtteil" autocomplete="off"><button type="button" class="pri" data-act="pfsearch" data-for="${id}">Suchen</button></div>
+      <div id="${id}-res" class="chips" style="margin-top:8px"></div></div>`;
+  function placeName(r) {
+    const a = r.address || {};
+    const city = a.city || a.town || a.village || a.municipality || '';
+    const sub = a.suburb || a.city_district || a.borough || a.quarter || a.hamlet || '';
+    if (/^(Köln|Cologne)$/.test(city)) return sub ? 'Köln-' + sub : 'Köln';
+    if (!city) return sub || r.name || String(r.display_name || '').split(',')[0];
+    return sub && sub !== city ? city + '-' + sub : city;
+  }
+  async function placeSearch(id) {
+    const q = ($('#' + id + '-q').value || '').trim(), box = $('#' + id + '-res');
+    if (q.length < 2) { box.innerHTML = '<span class="mut">Bitte mindestens 2 Buchstaben eingeben.</span>'; return; }
+    box.innerHTML = '<span class="mut">Suche …</span>';
+    try {
+      const url = 'https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&limit=8&countrycodes=de&accept-language=de&q=' + encodeURIComponent(q);
+      const list = await fetch(url).then(r => r.json());
+      const seen = {}, out = [];
+      list.forEach(r => {
+        const lat = Math.round(+r.lat * 100) / 100, lon = Math.round(+r.lon * 100) / 100, name = placeName(r);
+        if (!name || seen[name] || kmBetween(SCHOOL, [lat, lon]) > 110) return;
+        seen[name] = 1; out.push({ name, lat, lon, km: Math.round(kmBetween(SCHOOL, [lat, lon])) });
+      });
+      box.innerHTML = out.map(o => `<button type="button" data-act="pfpick" data-for="${id}" data-name="${esc(o.name)}" data-lat="${o.lat}" data-lon="${o.lon}">${esc(o.name)} <span class="mut">· ca. ${o.km} km</span></button>`).join('') || '<span class="mut">Nichts gefunden (oder zu weit weg). Probier eine andere Schreibweise.</span>';
+    } catch (e) { box.innerHTML = '<span class="mut">Die Ortssuche ist gerade nicht erreichbar.</span>'; }
+  }
+  function placePick(id, name, lat, lon) {
+    if (!PLACES[name]) PLACES[name] = [lat, lon];
+    const sel = $('#' + id); sel.innerHTML = placeOpts(name); sel.value = name;
+    $('#' + id + '-finder').hidden = true;
+    sel.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+  const withCoords = name => ({ place: name, lat: PLACES[name] ? PLACES[name][0] : '', lon: PLACES[name] ? PLACES[name][1] : '' });
   const cancelled = (b, d) => S.cancels.some(c => c.bookingId === b.id && c.date === d);
   function nextDates(day, n, from) {
     const out = [], wd = DAYS.indexOf(day) + 1; const d = new Date((from || S.today) + 'T12:00:00');
@@ -123,7 +159,7 @@
     });
     res.sort((a, b) => a.full - b.full || a.score - b.score);
     let h = `<h2>Mitfahrt suchen</h2><div class="f">
-      <label>Startort<select id="q-from">${placeOpts(q.from)}</select></label>
+      ${placeField('q-from', q.from, 'Startort')}
       <div class="f2"><label>Tag<select id="q-day">${DAYS.map(d => `<option value="${d}"${d === q.day ? ' selected' : ''}>${DAYN[d]}</option>`).join('')}</select></label>
       <label>${q.dir === 'hin' ? 'Ankunft spätestens' : 'Unterricht endet'}<input type="time" id="q-time" value="${q.time}"></label></div>
       <div class="seg"><button data-act="dir" data-id="hin" class="${q.dir === 'hin' ? 'on' : ''}">Hinweg</button><button data-act="dir" data-id="rueck" class="${q.dir === 'rueck' ? 'on' : ''}">Rückweg</button></div></div>
@@ -147,7 +183,7 @@
     if (me.u18) return h + `<div class="card soft"><b>Erst ab 18</b><p class="mut">Fahrten anbieten können nur volljährige Schüler*innen. Mitfahren kannst du nach der Freigabe trotzdem.</p></div>`;
     const d = UI.draft || (UI.draft = { place: me.place, days: ['Mo', 'Di', 'Mi', 'Do', 'Fr'], arr: '07:40', back: '15:30', seats: '3', free: false });
     h += `<div class="f">
-      <label>Startort<select id="d-place">${placeOpts(d.place)}</select></label>
+      ${placeField('d-place', d.place, 'Startort')}
       <div><p style="font-size:14px;font-weight:600;margin:0 0 4px">Wochentage</p><div class="days">${DAYS.map(x => `<button data-act="dday" data-id="${x}" class="${d.days.indexOf(x) >= 0 ? 'on' : ''}">${x}</button>`).join('')}</div></div>
       <div class="f2"><label>Ankunft an der Schule<input type="time" id="d-arr" value="${d.arr}"></label><label>Rückfahrt ab Schule<input type="time" id="d-back" value="${d.back}"></label></div>
       <div class="f2"><label>Freie Plätze<select id="d-seats">${[1, 2, 3, 4].map(n => `<option${String(n) === d.seats ? ' selected' : ''}>${n}</option>`).join('')}</select></label>
@@ -226,6 +262,7 @@
     const me = S.me;
     return `<h2>${esc(me.name)}</h2><p class="mut">${esc(me.klasse)} · wohnt in ${esc(me.place)} (für andere nur der Ort sichtbar)</p>
       ${me.u18 ? `<div class="card"><div class="row"><b>Unter 18</b><span class="tag ${me.status === 'aktiv' ? 'ok' : 'warn'}">${me.status === 'aktiv' ? 'Einverständnis freigegeben' : 'wartet auf Freigabe'}</span></div><p class="mut">Die Schule gibt dich frei, sobald das Einverständnis deiner Eltern vorliegt.</p></div>` : ''}
+      <div class="card"><b>Wohnort ändern</b><div class="f">${placeField('p-place', me.place, 'Wohnort / Stadtteil')}<button class="pri" data-act="saveplace">Wohnort speichern</button></div><p class="note">Gilt für neue Anfragen. Bestehende Fahrgemeinschaften bleiben, wie sie sind.</p></div>
       <div class="card"><b>Deine Abzeichen</b><p class="mut">Andere sehen nur die erreichten.</p>${Object.keys(BDESC).map(b => { const has = me.badges.indexOf(b) >= 0; return `<div class="li"><span class="bdg${has ? '' : ' off'}">${b}</span><span class="mut" style="font-size:14px">${has ? 'erreicht' : BDESC[b]}</span></div>`; }).join('')}</div>
       <div class="card soft"><b>Testversion</b><p class="mut">Dein Zugang ist nur auf diesem Gerät gespeichert. Wenn du dich abmeldest, kommst du nicht mehr in dieses Konto zurück.</p><div class="acts"><button class="ghost" data-act="logout">Auf diesem Gerät abmelden</button></div></div>`;
   };
@@ -238,14 +275,15 @@
         <label>Zugangscode<input id="r-code" autocomplete="off" required></label>
         <label>Vorname und erster Buchstabe des Nachnamens<input id="r-name" maxlength="40" placeholder="z. B. Lea K." required></label>
         <label>Klasse<input id="r-kl" maxlength="12" placeholder="z. B. BÜ 25a" required></label>
-        <label>Wohnort / Stadtteil<select id="r-place" required><option value="">bitte wählen</option>${placeOpts('')}</select></label>
+        ${placeField('r-place', '', 'Wohnort / Stadtteil', ' required').replace('<select id="r-place" required>', '<select id="r-place" required><option value="">bitte wählen</option>')}
         <label class="chk"><input type="checkbox" id="r-u18"> Ich bin unter 18</label>
         <button class="pri" type="submit" id="r-go">Los geht's</button>
       </form></main></div>`;
     $('#reg').addEventListener('submit', async e => {
       e.preventDefault(); const b = $('#r-go'); b.disabled = true;
       try {
-        const j = await call('register', { code: $('#r-code').value, name: $('#r-name').value, klasse: $('#r-kl').value, place: $('#r-place').value, u18: $('#r-u18').checked });
+        if (!PLACES[$('#r-place').value]) throw new Error('Bitte einen Wohnort auswählen.');
+        const j = await call('register', Object.assign({ code: $('#r-code').value, name: $('#r-name').value, klasse: $('#r-kl').value, u18: $('#r-u18').checked }, withCoords($('#r-place').value)));
         token = j.token; LS.set('jdbk_token', token); await refresh(); toast('Willkommen bei JDBK fährt mit!');
       } catch (err) { toast(err.message, true); b.disabled = false; }
     });
@@ -304,6 +342,9 @@
     }
     if (b.dataset.tab) { UI.tab = b.dataset.tab; UI.chat = null; render(); window.scrollTo(0, 0); return; }
     const a = b.dataset.act, id = b.dataset.id; if (!a) return;
+    if (a === 'pfsearch') { placeSearch(b.dataset.for); return; }
+    if (a === 'pfpick') { placePick(b.dataset.for, b.dataset.name, +b.dataset.lat, +b.dataset.lon); return; }
+    if (a === 'saveplace') { const v = $('#p-place').value; if (PLACES[v]) act('profile_place', withCoords(v), 'Wohnort gespeichert'); return; }
     if (a === 'dir') { UI.q.dir = id; UI.q.time = id === 'hin' ? '07:45' : '15:30'; render(); }
     else if (a === 'book') act('book', { offerId: id, day: UI.q.day, dir: UI.q.dir }, 'Anfrage gesendet');
     else if (a === 'answer') act('booking_answer', { id, accept: !!b.dataset.ok }, b.dataset.ok ? 'Angenommen' : 'Abgelehnt');
@@ -316,7 +357,7 @@
     else if (a === 'cancel') { UI.cancelOpen = null; act('booking_cancel_date', { id, date: b.dataset.d }, 'Termin abgesagt'); }
     else if (a === 'end') { if (b.dataset.sure) act('booking_end', { id }, 'Erledigt'); else { b.dataset.sure = '1'; b.textContent = 'Wirklich? Nochmal tippen'; b.classList.remove('ghost'); } }
     else if (a === 'dday') { const d = UI.draft; d.days = d.days.indexOf(id) >= 0 ? d.days.filter(x => x !== id) : DAYS.filter(x => x === id || d.days.indexOf(x) >= 0); render(); }
-    else if (a === 'offer') { const d = UI.draft; act('offer_create', d, 'Angebot veröffentlicht').then(ok => { if (ok) { UI.draft = null; render(); } }); }
+    else if (a === 'offer') { const d = UI.draft; act('offer_create', Object.assign({}, d, withCoords(d.place)), 'Angebot veröffentlicht').then(ok => { if (ok) { UI.draft = null; render(); } }); }
     else if (a === 'offerend') { if (b.dataset.sure) act('offer_end', { id }, 'Angebot beendet'); else { b.dataset.sure = '1'; b.textContent = 'Wirklich beenden? Nochmal tippen'; } }
     else if (a === 'pay') act('bill_set', { key: id, status: 'gemeldet', via: b.dataset.via }, 'Als bezahlt gemeldet');
     else if (a === 'rcv') act('bill_set', { key: id, status: 'bestätigt' }, 'Erhalt bestätigt');
@@ -329,6 +370,7 @@
   });
   document.addEventListener('change', e => {
     const t = e.target, i = t.id;
+    if (t.tagName === 'SELECT' && t.value === '__other') { const f = $('#' + i + '-finder'); if (f) { f.hidden = false; $('#' + i + '-q').focus(); } return; }
     if (i === 'q-from') { UI.q.from = t.value; render(); }
     else if (i === 'q-day') { UI.q.day = t.value; render(); }
     else if (i === 'q-time' && t.value) { UI.q.time = t.value; render(); }
@@ -338,14 +380,16 @@
     else if (i === 'd-seats') UI.draft.seats = t.value;
     else if (i === 'd-free') UI.draft.free = t.checked;
   });
-  document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.id === 'msg') { e.preventDefault(); const s = document.querySelector('[data-act="send"]'); if (s) s.click(); } });
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Enter' && /-q$/.test(e.target.id)) { e.preventDefault(); placeSearch(e.target.id.slice(0, -2)); return; }
+    if (e.key === 'Enter' && e.target.id === 'msg') { e.preventDefault(); const s = document.querySelector('[data-act="send"]'); if (s) s.click(); } });
   window.addEventListener('hashchange', () => { location.hash === '#lehrkraft' ? renderAdmin() : (token && !S ? boot() : render()); });
 
   // Alle 20 Sekunden aktualisieren, solange die Seite offen ist und niemand tippt.
   setInterval(() => {
     if (!token || !S || document.hidden || UI.busy || location.hash === '#lehrkraft') return;
     const a = document.activeElement; if (a && /INPUT|TEXTAREA|SELECT/.test(a.tagName)) return;
-    call('state').then(j => { S = j; render(); }).catch(() => { });
+    call('state').then(j => { S = j; Object.assign(PLACES, S.places || {}); render(); }).catch(() => { });
   }, 20000);
 
   async function boot() {
