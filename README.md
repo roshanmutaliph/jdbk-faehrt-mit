@@ -1,0 +1,21 @@
+# JDBK fährt mit – Testversion
+
+Mitfahr-App für das Joseph-DuMont-Berufskolleg in Köln: Schüler*innen bieten Fahrgemeinschaften zur Schule an oder suchen welche. Die App berechnet Umweg, Abholzeit und Kostenanteil, plant wiederkehrende Fahrten, rechnet monatlich ab (Bezahlung untereinander, Status in der App), vergibt Abzeichen und hat einen Lehrkraft-Bereich (`#lehrkraft`).
+
+**Testversion:** Bitte nur mit Testpersonen nutzen, bis Datenschutz, Schulleitung und Schulkonferenz zugestimmt haben.
+
+## Aufbau
+- `index.html`, `style.css`, `app.js`, `shared.js`, `config.js` – die Web-App (GitHub Pages)
+- `backend/` – Google Apps Script. `Code.gs` entsteht mit `./build-backend.sh` aus `shared.js` und `backend/server.gs.js`.
+- Daten: eine Google-Tabelle, die das Skript beim ersten Aufruf selbst anlegt („JDBK fährt mit – Testdaten“).
+
+## Backend einrichten
+1. `./build-backend.sh` ausführen, Inhalt von `backend/Code.gs` in ein neues Apps-Script-Projekt kopieren.
+2. Oben `JOIN_CODE` und `ADMIN_CODE` setzen (nicht ins Repo committen).
+3. Bereitstellen → Web-App → Ausführen als: ich, Zugriff: jeder.
+4. Die Web-App-URL in `config.js` eintragen.
+
+## Regeln im Code
+- Preis: 0,10 € pro km Strecke der Mitfahrenden; alle Mitfahrenden zusammen höchstens 0,20 € pro gefahrenem km (gesetzliche Grenze für genehmigungsfreie Mitnahme).
+- Umweg bis 6 km, Zeitfenster 30 Minuten. Werte in `shared.js` (`CFG`).
+- Orte sind ungefähre Ortsmitten; Entfernungen = Luftlinie × 1,3.

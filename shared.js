@@ -1,0 +1,51 @@
+// Gemeinsame Logik für App und Backend (wird in Code.gs mit eingefügt).
+// Koordinaten sind ungefähre Ortsmitten. Entfernungen: Luftlinie x 1,3.
+var SCHOOL = [50.9615, 6.933]; // Joseph-DuMont-Berufskolleg, Escher Str. 217
+var CFG = { ppk: 0.10, cap: 0.20, det: 6, win: 30, speed: 28 };
+var DAYS = ['Mo', 'Di', 'Mi', 'Do', 'Fr'];
+var DAYN = { Mo: 'Montag', Di: 'Dienstag', Mi: 'Mittwoch', Do: 'Donnerstag', Fr: 'Freitag' };
+var PLACES = {
+  'Köln-Bickendorf': [50.958, 6.900], 'Köln-Bilderstöckchen': [50.962, 6.925], 'Köln-Bocklemünd': [50.976, 6.870],
+  'Köln-Braunsfeld': [50.940, 6.910], 'Köln-Buchheim': [50.958, 7.020], 'Köln-Chorweiler': [51.0225, 6.897],
+  'Köln-Dellbrück': [50.975, 7.070], 'Köln-Deutz': [50.935, 6.975], 'Köln-Ehrenfeld': [50.948, 6.918],
+  'Köln-Esch/Auweiler': [51.010, 6.860], 'Köln-Flittard': [51.010, 6.990], 'Köln-Höhenhaus': [50.985, 7.020],
+  'Köln-Holweide': [50.970, 7.050], 'Köln-Innenstadt': [50.940, 6.955], 'Köln-Kalk': [50.940, 7.010],
+  'Köln-Lindenthal': [50.930, 6.920], 'Köln-Longerich': [50.993, 6.910], 'Köln-Lövenich': [50.935, 6.835],
+  'Köln-Merkenich': [51.050, 6.950], 'Köln-Mülheim': [50.962, 7.005], 'Köln-Neuehrenfeld': [50.955, 6.925],
+  'Köln-Niehl': [50.985, 6.960], 'Köln-Nippes': [50.964, 6.953], 'Köln-Ossendorf': [50.975, 6.900],
+  'Köln-Porz': [50.880, 7.060], 'Köln-Riehl': [50.960, 6.975], 'Köln-Rodenkirchen': [50.890, 6.990],
+  'Köln-Sülz': [50.920, 6.920], 'Köln-Vogelsang': [50.965, 6.875], 'Köln-Weiden': [50.935, 6.830],
+  'Köln-Weidenpesch': [50.980, 6.950], 'Köln-Worringen': [51.080, 6.860], 'Köln-Zollstock': [50.910, 6.945],
+  'Bergheim': [50.955, 6.640], 'Bergisch Gladbach': [50.992, 7.135], 'Bonn': [50.737, 7.098], 'Brühl': [50.830, 6.905],
+  'Dormagen': [51.093, 6.840], 'Düsseldorf': [51.227, 6.774], 'Elsdorf': [50.940, 6.570], 'Erftstadt': [50.810, 6.790],
+  'Frechen': [50.912, 6.813], 'Grevenbroich': [51.090, 6.585], 'Hürth': [50.877, 6.876], 'Kerpen': [50.870, 6.700],
+  'Langenfeld': [51.110, 6.950], 'Leichlingen': [51.106, 7.017], 'Leverkusen': [51.030, 6.984], 'Monheim': [51.090, 6.890],
+  'Neuss': [51.200, 6.690], 'Overath': [50.930, 7.280], 'Pulheim': [50.999, 6.806], 'Rösrath': [50.895, 7.185],
+  'Solingen': [51.170, 7.080], 'Troisdorf': [50.816, 7.155], 'Wesseling': [50.820, 6.975]
+};
+function kmBetween(a, b) { return Math.hypot((b[1] - a[1]) * 70, (b[0] - a[0]) * 111.2) * 1.3; }
+function mins(t) { var p = String(t).split(':'); return (+p[0]) * 60 + (+p[1] || 0); }
+function fmtT(m) { m = ((m % 1440) + 1440) % 1440; return String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0'); }
+function ymd(d) { return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
+// Preis, Umweg und Abholzeit für eine Mitfahrt. taken = bereits bestätigte Mitfahrende (ohne die neue Person).
+function quote(offer, riderPlace, dir, taken) {
+  var h = PLACES[offer.place], r = PLACES[riderPlace], S = SCHOOL;
+  if (!h || !r) return null;
+  var direct = kmBetween(h, S), viaR = kmBetween(h, r) + kmBetween(r, S);
+  var det = Math.max(0, viaR - direct), shared = kmBetween(r, S);
+  var drive = Math.round(shared / CFG.speed * 60) + 3;
+  var pick = dir === 'hin' ? fmtT(mins(offer.arr) - drive) : fmtT(mins(offer.back) + drive);
+  var riders = (taken || 0) + 1, capPer = viaR * CFG.cap / riders, want = shared * CFG.ppk;
+  var free = offer.free === true || offer.free === 'ja';
+  var capped = !free && want > capPer;
+  var price = free ? 0 : Math.floor(Math.min(want, capPer) * 10) / 10;
+  return { det: det, detMin: Math.round(det / 30 * 60), price: price, pick: pick, capped: capped, riders: riders, shared: shared };
+}
+// Alle Termine (JJJJ-MM-TT) eines Wochentags zwischen from und to, jeweils einschließlich.
+function occurrences(dayName, from, to) {
+  var wd = DAYS.indexOf(dayName) + 1, out = [];
+  if (!wd || !from || !to || from > to) return out;
+  var d = new Date(from + 'T12:00:00'), end = new Date(to + 'T12:00:00');
+  while (d <= end) { if (d.getDay() === wd) out.push(ymd(d)); d.setDate(d.getDate() + 1); }
+  return out;
+}
