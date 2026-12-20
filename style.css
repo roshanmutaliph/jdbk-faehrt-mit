@@ -50,7 +50,10 @@ label{font-size:14px;font-weight:600;display:grid;gap:4px}
 .seg{display:grid;grid-template-columns:1fr 1fr;gap:6px}
 .days{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:5px}
 .days button{padding:0}
-.seg button.on,.days button.on{background:var(--blue);color:#fff;border-color:var(--blue)}
+.seg button.on{background:var(--blue);color:#fff;border-color:var(--blue)}
+.days button{background:rgba(220,38,38,.12);border-color:rgba(220,38,38,.35);color:light-dark(#991b1b,#fca5a5)}
+.days button.on{background:rgba(22,163,74,.16);border-color:rgba(22,163,74,.45);color:light-dark(#166534,#86efac)}
+.days-key{font-size:12px;color:var(--mut);margin:4px 0 0}
 .bdgs{display:flex;flex-wrap:wrap;gap:5px;margin:5px 0}
 .bdg{font-size:13px;font-weight:700;padding:2px 8px;border-radius:99px;background:light-dark(#fff3c2,#3a3110);color:light-dark(#5a4500,#ffe28a)}
 .bdg.off{background:var(--soft);color:var(--mut);font-weight:600}

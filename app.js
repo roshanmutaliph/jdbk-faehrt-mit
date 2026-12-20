@@ -203,7 +203,7 @@
     const d = UI.draft || (UI.draft = { place: me.place, days: ['Mo', 'Di', 'Mi', 'Do', 'Fr'], arr: '07:40', back: '15:30', seats: '3', free: false, maxDet: '10' });
     h += `<div class="f">
       ${placeField('d-place', d.place, 'Startort')}
-      <div><p style="font-size:14px;font-weight:600;margin:0 0 4px">Wochentage</p><div class="days">${DAYS.map(x => `<button data-act="dday" data-id="${x}" class="${d.days.indexOf(x) >= 0 ? 'on' : ''}">${x}</button>`).join('')}</div></div>
+      <div><p style="font-size:14px;font-weight:600;margin:0 0 4px">Wochentage</p><div class="days">${DAYS.map(x => `<button data-act="dday" data-id="${x}" class="${d.days.indexOf(x) >= 0 ? 'on' : ''}" aria-pressed="${d.days.indexOf(x) >= 0}">${x}</button>`).join('')}</div><p class="days-key">Grün: Ich fahre zur Schule · Rot: kein Schultag</p></div>
       <div class="f2"><label>Ankunft an der Schule<input type="time" id="d-arr" value="${d.arr}"></label><label>Rückfahrt ab Schule<input type="time" id="d-back" value="${d.back}"></label></div>
       <div class="f2"><label>Freie Plätze<select id="d-seats">${[1, 2, 3, 4].map(n => `<option${String(n) === d.seats ? ' selected' : ''}>${n}</option>`).join('')}</select></label>
       <label class="chk" style="align-self:end;min-height:44px"><input type="checkbox" id="d-free"${d.free ? ' checked' : ''}> kostenlos mitnehmen</label></div>
