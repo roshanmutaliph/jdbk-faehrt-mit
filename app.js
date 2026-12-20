@@ -200,10 +200,15 @@
     const me = S.me, mine = S.offers.filter(o => o.userId === me.id);
     let h = `<h2>Fahrt anbieten</h2>`;
     if (me.u18) return h + `<div class="card soft"><b>Erst ab 18</b><p class="mut">Fahrten anbieten können nur volljährige Schüler*innen. Mitfahren kannst du nach der Freigabe trotzdem.</p></div>`;
-    const d = UI.draft || (UI.draft = { place: me.place, days: ['Mo', 'Di', 'Mi', 'Do', 'Fr'], arr: '07:40', back: '15:30', seats: '3', free: false, maxDet: '10' });
-    h += `<div class="f">
+    const busy = []; mine.forEach(o => o.days.forEach(x => { if (busy.indexOf(x) < 0) busy.push(x); }));
+    const free = DAYS.filter(x => busy.indexOf(x) < 0);
+    const d = UI.draft || (UI.draft = { place: me.place, days: free.slice(), arr: '07:40', back: '15:30', seats: '3', free: false, maxDet: '10' });
+    d.days = d.days.filter(x => busy.indexOf(x) < 0);
+    if (!free.length) h += `<div class="card soft"><b>Alle Schultage sind belegt</b><p class="mut">Du bietest schon an jedem Tag eine Hin- und eine Rückfahrt an. Wenn du Zeiten ändern willst, beende erst das passende Angebot unten.</p></div>`;
+    else h += `<div class="f">
       ${placeField('d-place', d.place, 'Startort')}
-      <div><p style="font-size:14px;font-weight:600;margin:0 0 4px">Wochentage</p><div class="days">${DAYS.map(x => `<button data-act="dday" data-id="${x}" class="${d.days.indexOf(x) >= 0 ? 'on' : ''}" aria-pressed="${d.days.indexOf(x) >= 0}">${x}</button>`).join('')}</div><p class="days-key">Grün: Ich fahre zur Schule · Rot: kein Schultag</p></div>
+      <div><p style="font-size:14px;font-weight:600;margin:0 0 4px">Wochentage</p><div class="days">${DAYS.map(x => busy.indexOf(x) >= 0 ? `<button class="busy" disabled title="Für ${DAYN[x]} hast du schon ein Angebot">${x}</button>` : `<button data-act="dday" data-id="${x}" class="${d.days.indexOf(x) >= 0 ? 'on' : ''}" aria-pressed="${d.days.indexOf(x) >= 0}">${x}</button>`).join('')}</div><p class="days-key">Grün: Ich fahre zur Schule · Rot: kein Schultag${busy.length ? ' · Grau: schon angeboten' : ''}</p></div>
+      <p class="note">Pro Tag kannst du eine Hin- und eine Rückfahrt anbieten. Für weitere Zeiten an einem belegten Tag beende erst das alte Angebot.</p>
       <div class="f2"><label>Ankunft an der Schule<input type="time" id="d-arr" value="${d.arr}"></label><label>Rückfahrt ab Schule<input type="time" id="d-back" value="${d.back}"></label></div>
       <div class="f2"><label>Freie Plätze<select id="d-seats">${[1, 2, 3, 4].map(n => `<option${String(n) === d.seats ? ' selected' : ''}>${n}</option>`).join('')}</select></label>
       <label class="chk" style="align-self:end;min-height:44px"><input type="checkbox" id="d-free"${d.free ? ' checked' : ''}> kostenlos mitnehmen</label></div>

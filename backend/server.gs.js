@@ -252,6 +252,10 @@ const A = {
     needActive(me);
     const days = (q.days || []).filter(d => DAYS.indexOf(d) >= 0);
     if (!days.length) throw new Error('Bitte mindestens einen Wochentag wählen.');
+    // Pro Person und Wochentag nur ein Angebot (= eine Hin- und eine Rückfahrt)
+    const busy = [];
+    rows('Offers').forEach(o => { if (o.userId === me.id && o.active === 'ja') String(o.days).split(',').forEach(d => { if (days.indexOf(d) >= 0 && busy.indexOf(d) < 0) busy.push(d); }); });
+    if (busy.length) throw new Error('Für ' + DAYS.filter(d => busy.indexOf(d) >= 0).join(', ') + ' bietest du schon eine Fahrt an. Pro Tag ist nur eine Hin- und eine Rückfahrt möglich – beende sonst erst das alte Angebot.');
     const place = ensurePlace(q);
     add('Offers', { id: uid(), userId: me.id, place: place, days: DAYS.filter(d => days.indexOf(d) >= 0).join(','), arr: tm(q.arr), back: tm(q.back), seats: String(Math.min(4, Math.max(1, +q.seats || 1))), free: q.free ? 'ja' : '', active: 'ja', created: now(), maxDet: String(DETOURS.indexOf(+q.maxDet) >= 0 ? +q.maxDet : 10) });
   },
