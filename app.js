@@ -168,7 +168,7 @@
     const dayOffers = S.offers.filter(o => o.userId !== S.me.id && o.days.indexOf(q.day) >= 0);
     loadRoutes([q.from, 'SCHOOL'].concat(dayOffers.map(o => o.place)));
     S.offers.forEach(o => {
-      if (o.userId === S.me.id || o.days.indexOf(q.day) < 0) return;
+      if (o.userId === S.me.id || o.days.indexOf(q.day) < 0 || !(q.dir === 'hin' ? o.arr : o.back)) return;
       const taken = S.taken[o.id + '|' + q.day + '|' + q.dir] || 0;
       const m = quote(o, q.from, q.dir, taken); if (!m || !m.fits) return;
       const t = q.dir === 'hin' ? o.arr : o.back;
@@ -200,16 +200,26 @@
     const me = S.me, mine = S.offers.filter(o => o.userId === me.id);
     let h = `<h2>Fahrt anbieten</h2>`;
     if (me.u18) return h + `<div class="card soft"><b>Erst ab 18</b><p class="mut">Fahrten anbieten können nur volljährige Schüler*innen. Mitfahren kannst du nach der Freigabe trotzdem.</p></div>`;
-    const busy = []; mine.forEach(o => o.days.forEach(x => { if (busy.indexOf(x) < 0) busy.push(x); }));
-    const free = DAYS.filter(x => busy.indexOf(x) < 0);
-    const d = UI.draft || (UI.draft = { place: me.place, days: free.slice(), arr: '07:40', back: '15:30', seats: '3', free: false, maxDet: '10' });
-    d.days = d.days.filter(x => busy.indexOf(x) < 0);
-    if (!free.length) h += `<div class="card soft"><b>Alle Schultage sind belegt</b><p class="mut">Du bietest schon an jedem Tag eine Hin- und eine Rückfahrt an. Wenn du Zeiten ändern willst, beende erst das passende Angebot unten.</p></div>`;
+    // Pro Tag höchstens eine Hin- und eine Rückfahrt: belegte Tage je Richtung
+    const busyH = [], busyR = [];
+    mine.forEach(o => o.days.forEach(x => { if (o.arr && busyH.indexOf(x) < 0) busyH.push(x); if (o.back && busyR.indexOf(x) < 0) busyR.push(x); }));
+    const fullDays = DAYS.filter(x => busyH.indexOf(x) >= 0 && busyR.indexOf(x) >= 0);
+    const d = UI.draft || (UI.draft = { place: me.place, days: DAYS.slice(), hin: busyH.length < 5, rueck: busyR.length < 5, arr: '07:40', back: '15:30', seats: '3', free: false, maxDet: '10' });
+    const blocked = x => (d.hin && busyH.indexOf(x) >= 0) || (d.rueck && busyR.indexOf(x) >= 0);
+    UI.dayOk = DAYS.filter(x => !blocked(x)); // Auswahl bleibt erhalten, belegte Tage zählen nur nicht mit
+    const why = x => busyH.indexOf(x) >= 0 && busyR.indexOf(x) >= 0 ? 'Hin- und Rückfahrt schon angeboten' : busyH.indexOf(x) >= 0 ? 'Hinfahrt schon angeboten' : 'Rückfahrt schon angeboten';
+    const trip = (k, label, sub, tid, val, tlabel) => `<div class="trip${d[k] ? ' on' : ''}">
+        <label class="trip-h"><span><span class="trip-t">${label}</span><span class="trip-s">${sub}</span></span><input type="checkbox" class="sw" id="d-${k}"${d[k] ? ' checked' : ''} aria-label="${label} anbieten"></label>
+        ${d[k] ? `<label class="trip-time">${tlabel}<input type="time" id="${tid}" value="${val}"></label>` : `<p class="trip-off">Keine ${label} – zum Anbieten einschalten</p>`}
+      </div>`;
+    if (fullDays.length === 5) h += `<div class="card soft"><b>Alle Schultage sind belegt</b><p class="mut">Du bietest schon an jedem Tag eine Hin- und eine Rückfahrt an. Wenn du Zeiten ändern willst, beende erst das passende Angebot unten.</p></div>`;
     else h += `<div class="f">
       ${placeField('d-place', d.place, 'Startort')}
-      <div><p style="font-size:14px;font-weight:600;margin:0 0 4px">Wochentage</p><div class="days">${DAYS.map(x => busy.indexOf(x) >= 0 ? `<button class="busy" disabled title="Für ${DAYN[x]} hast du schon ein Angebot">${x}</button>` : `<button data-act="dday" data-id="${x}" class="${d.days.indexOf(x) >= 0 ? 'on' : ''}" aria-pressed="${d.days.indexOf(x) >= 0}">${x}</button>`).join('')}</div><p class="days-key">Grün: Ich fahre zur Schule · Rot: kein Schultag${busy.length ? ' · Grau: schon angeboten' : ''}</p></div>
-      <p class="note">Pro Tag kannst du eine Hin- und eine Rückfahrt anbieten. Für weitere Zeiten an einem belegten Tag beende erst das alte Angebot.</p>
-      <div class="f2"><label>Ankunft an der Schule<input type="time" id="d-arr" value="${d.arr}"></label><label>Rückfahrt ab Schule<input type="time" id="d-back" value="${d.back}"></label></div>
+      <div><p style="font-size:14px;font-weight:600;margin:0 0 6px">Welche Fahrten bietest du an?</p>
+      <div class="trips">${trip('hin', 'Hinfahrt', 'zur Schule', 'd-arr', d.arr, 'Ankunft an der Schule')}${trip('rueck', 'Rückfahrt', 'nach Hause', 'd-back', d.back, 'Abfahrt ab Schule')}</div>
+      ${!d.hin && !d.rueck ? '<p class="trip-warn">Bitte mindestens eine Fahrt einschalten.</p>' : ''}</div>
+      <div><p style="font-size:14px;font-weight:600;margin:0 0 4px">Wochentage</p><div class="days">${DAYS.map(x => blocked(x) ? `<button class="busy" disabled title="${DAYN[x]}: ${why(x)}">${x}</button>` : `<button data-act="dday" data-id="${x}" class="${d.days.indexOf(x) >= 0 ? 'on' : ''}" aria-pressed="${d.days.indexOf(x) >= 0}">${x}</button>`).join('')}</div><p class="days-key">Grün: Ich fahre zur Schule · Rot: kein Schultag${DAYS.some(blocked) ? ' · Grau: schon angeboten' : ''}</p></div>
+      <p class="note">Pro Tag kannst du eine Hin- und eine Rückfahrt anbieten. Für andere Zeiten an einem belegten Tag beende erst das alte Angebot.</p>
       <div class="f2"><label>Freie Plätze<select id="d-seats">${[1, 2, 3, 4].map(n => `<option${String(n) === d.seats ? ' selected' : ''}>${n}</option>`).join('')}</select></label>
       <label class="chk" style="align-self:end;min-height:44px"><input type="checkbox" id="d-free"${d.free ? ' checked' : ''}> kostenlos mitnehmen</label></div>
       <label>Wie viel Umweg ist für dich okay?<select id="d-maxdet">${DETOURS.map(n => `<option value="${n}"${String(n) === String(d.maxDet) ? ' selected' : ''}>bis ${n} Minuten${n === 3 ? ' (nur direkt auf meinem Weg)' : ''}</option>`).join('')}</select></label>
@@ -217,7 +227,7 @@
       <p class="note">Der Preis pro Mitfahrt wird automatisch berechnet (${money(CFG.ppk)} pro km Strecke der Mitfahrenden, alle zusammen höchstens ${money(CFG.cap)} pro gefahrenem km).</p></div>`;
     if (mine.length) h += `<h3>Deine Angebote</h3>` + mine.map(o => {
       const n = S.bookings.filter(b => b.offerId === o.id && b.status === 'bestätigt').length;
-      return `<div class="card"><div class="row"><b>${o.days.join(', ')}</b><span class="tag">${o.seats} Plätze</span></div><p class="mut">ab ${esc(o.place)} · Ankunft ${o.arr} · Rückfahrt ${o.back} · Umweg bis ${o.maxDet} Min. · ${o.free ? 'kostenlos' : 'mit Kostenbeteiligung'} · ${n} feste Mitfahrt${n === 1 ? '' : 'en'}</p><div class="acts"><button class="ghost" data-act="offerend" data-id="${o.id}">Angebot beenden</button></div></div>`;
+      return `<div class="card"><div class="row"><b>${o.days.join(', ')}</b><span class="tag">${o.arr && o.back ? 'Hin + Rück' : o.arr ? 'nur Hin' : 'nur Rück'}</span><span class="tag">${o.seats} Plätze</span></div><p class="mut">ab ${esc(o.place)} · ${o.arr ? 'Hinfahrt: Ankunft ' + o.arr : 'keine Hinfahrt'} · ${o.back ? 'Rückfahrt: ab ' + o.back : 'keine Rückfahrt'} · Umweg bis ${o.maxDet} Min. · ${o.free ? 'kostenlos' : 'mit Kostenbeteiligung'} · ${n} feste Mitfahrt${n === 1 ? '' : 'en'}</p><div class="acts"><button class="ghost" data-act="offerend" data-id="${o.id}">Angebot beenden</button></div></div>`;
     }).join('');
     return h;
   };
@@ -236,7 +246,7 @@
             const me = b.riderId === S.me.id, o = U(me ? b.driverId : b.riderId), x = cancelled(b, date);
             return `<div class="${me ? '' : 'me'}">${x ? '<s>' : ''}${me ? 'mit ' : 'nimmst mit: '}${esc(o.name.split(' ')[0])} ${b.pick}${x ? '</s> abgesagt' : ''}</div>`;
           }).join('');
-          c += S.offers.filter(o => o.userId === S.me.id && o.days.indexOf(day) >= 0).map(o => `<div class="me">Du fährst ${dir === 'hin' ? o.arr : o.back}</div>`).join('');
+          c += S.offers.filter(o => o.userId === S.me.id && o.days.indexOf(day) >= 0 && (dir === 'hin' ? o.arr : o.back)).map(o => `<div class="me">Du fährst ${dir === 'hin' ? o.arr : o.back}</div>`).join('');
           return c || '<span class="mut">–</span>';
         };
         h += `<tr><th>${day} ${dmy(date)}</th><td>${cell('hin')}</td><td>${cell('rueck')}</td></tr>`;
@@ -382,7 +392,7 @@
     else if (a === 'cancel') { UI.cancelOpen = null; act('booking_cancel_date', { id, date: b.dataset.d }, 'Termin abgesagt'); }
     else if (a === 'end') { if (b.dataset.sure) act('booking_end', { id }, 'Erledigt'); else { b.dataset.sure = '1'; b.textContent = 'Wirklich? Nochmal tippen'; b.classList.remove('ghost'); } }
     else if (a === 'dday') { const d = UI.draft; d.days = d.days.indexOf(id) >= 0 ? d.days.filter(x => x !== id) : DAYS.filter(x => x === id || d.days.indexOf(x) >= 0); render(); }
-    else if (a === 'offer') { const d = UI.draft; act('offer_create', Object.assign({}, d, withCoords(d.place)), 'Angebot veröffentlicht').then(ok => { if (ok) { UI.draft = null; render(); } }); }
+    else if (a === 'offer') { const d = UI.draft; if (!d.hin && !d.rueck) { toast('Bitte Hin- oder Rückfahrt einschalten.'); return; } const days = d.days.filter(x => (UI.dayOk || DAYS).indexOf(x) >= 0); if (!days.length) { toast('Bitte mindestens einen Wochentag wählen.'); return; } act('offer_create', Object.assign({}, d, { days }, withCoords(d.place)), 'Angebot veröffentlicht').then(ok => { if (ok) { UI.draft = null; render(); } }); }
     else if (a === 'offerend') { if (b.dataset.sure) act('offer_end', { id }, 'Angebot beendet'); else { b.dataset.sure = '1'; b.textContent = 'Wirklich beenden? Nochmal tippen'; } }
     else if (a === 'pay') act('bill_set', { key: id, status: 'gemeldet', via: b.dataset.via }, 'Als bezahlt gemeldet');
     else if (a === 'rcv') act('bill_set', { key: id, status: 'bestätigt' }, 'Erhalt bestätigt');
@@ -404,6 +414,7 @@
     else if (i === 'd-back') UI.draft.back = t.value;
     else if (i === 'd-seats') UI.draft.seats = t.value;
     else if (i === 'd-free') UI.draft.free = t.checked;
+    else if (i === 'd-hin' || i === 'd-rueck') { UI.draft[i.slice(2)] = t.checked; render(); }
     else if (i === 'd-maxdet') UI.draft.maxDet = t.value;
   });
   document.addEventListener('keydown', e => {
