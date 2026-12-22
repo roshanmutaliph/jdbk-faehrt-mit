@@ -2,8 +2,8 @@
 // Koordinaten sind ungefähre Ortsmitten. Entfernungen: Luftlinie x 1,3.
 var SCHOOL = [50.9615, 6.933]; // Joseph-DuMont-Berufskolleg, Escher Str. 217
 // ppk: Preis je gemeinsam gefahrenem km, ppd: Preis je Umweg-km, cap: alle Mitfahrenden zusammen höchstens so viel je gefahrenem km (PBefG),
-// buf: Minuten Puffer vor Unterrichtsbeginn bzw. nach Unterrichtsende, stopKm: max. Entfernung zum Haltepunkt einer festen Route
-var CFG = { ppk: 0.10, ppd: 0.40, cap: 0.20, speed: 28, buf: 10, stopKm: 3 };
+// bufA: Minuten vor Unterrichtsbeginn an der Schule, bufB: Minuten nach Unterrichtsende Abfahrt, stopKm: max. Entfernung zum Haltepunkt einer festen Route
+var CFG = { ppk: 0.10, ppd: 0.40, cap: 0.20, speed: 28, bufA: 20, bufB: 5, stopKm: 3 };
 // Stundenraster des JDBK: [Stunde, Beginn, Ende]
 var LESSONS = [[1, '07:45', '08:30'], [2, '08:30', '09:15'], [3, '09:35', '10:20'], [4, '10:20', '11:05'], [5, '11:25', '12:10'],
   [6, '12:10', '12:55'], [7, '13:15', '14:00'], [8, '14:00', '14:45'], [9, '14:45', '15:30'], [10, '15:30', '16:15']];
@@ -94,7 +94,7 @@ function quote(offer, riderPlace, dir, taken) {
     shared = rS.km; drive = Math.round(rS.min); viaR = hr.km + rS.km; real = hS.real && hr.real && rS.real;
   }
   var lA = lessonOf(arrL(offer)), lB = lessonOf(backL(offer));
-  var schoolArr = lA ? mins(lA[1]) - CFG.buf : 0, schoolDep = lB ? mins(lB[2]) + CFG.buf : 0;
+  var schoolArr = lA ? mins(lA[1]) - CFG.bufA : 0, schoolDep = lB ? mins(lB[2]) + CFG.bufB : 0;
   var pick = dir === 'hin' ? fmtT(schoolArr - drive) : fmtT(schoolDep + drive);
   // Abfahrt der fahrenden Person zu Hause (Hinweg) bzw. Ankunft zu Hause (Rückweg)
   var homeT = dir === 'hin' ? fmtT(schoolArr - Math.round(fixed ? hS.min : (hr.min + legOf(riderPlace, 'SCHOOL').min))) : fmtT(schoolDep + Math.round(fixed ? hS.min : (hr.min + legOf(riderPlace, 'SCHOOL').min)));
