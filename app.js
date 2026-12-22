@@ -123,6 +123,25 @@
     return S.msgs.some(m => m.from !== S.me.id && m.ts > seen);
   }
   const openBills = () => S.bills.filter(x => x.rider === S.me.id && x.closed && x.status !== 'bestätigt');
+  // ---------- App auf den Startbildschirm ----------
+  // iPhone: Safari löscht den Zugang nach einigen Tagen ohne Nutzung – als App auf dem Home-Bildschirm nicht.
+  const UA = navigator.userAgent || '';
+  const IOS = /iPhone|iPad|iPod/.test(UA) || (/Macintosh/.test(UA) && navigator.maxTouchPoints > 1), ANDROID = /Android/.test(UA);
+  const standalone = () => (window.matchMedia && matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true;
+  let installEvt = null;
+  window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvt = e; if (S) render(); });
+  window.addEventListener('appinstalled', () => { installEvt = null; LS.set('jdbk_inst', 'done'); toast('App installiert – du findest sie jetzt auf deinem Startbildschirm.'); if (S) render(); });
+  if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => { });
+  function installCard(always) {
+    if (standalone() || (!IOS && !ANDROID && !installEvt)) return '';
+    if (!always && LS.get('jdbk_inst')) return '';
+    const steps = IOS
+      ? `<ol class="isteps"><li>Unten auf das Teilen-Symbol tippen <span class="ico" aria-hidden="true">⬆︎</span> (Quadrat mit Pfeil nach oben; auf dem iPad oben rechts).</li><li>Nach unten scrollen und <b>„Zum Home-Bildschirm“</b> wählen.</li><li>Oben rechts auf <b>„Hinzufügen“</b> tippen.</li></ol><p class="mut">Danach die App immer über das neue Symbol auf dem Home-Bildschirm öffnen. Im Safari löscht das iPhone deinen Zugang sonst, wenn du die App ein paar Tage nicht nutzt – z. B. in den Ferien.</p>`
+      : installEvt ? `<p class="mut">Ein Tipp genügt – danach findest du „JDBK fährt mit“ wie eine normale App auf deinem Startbildschirm.</p>`
+      : `<ol class="isteps"><li>Oben rechts auf das Menü <span class="ico" aria-hidden="true">⋮</span> tippen.</li><li><b>„App installieren“</b> oder <b>„Zum Startbildschirm hinzufügen“</b> wählen.</li><li>Mit <b>„Installieren“</b> bzw. <b>„Hinzufügen“</b> bestätigen.</li></ol><p class="mut">Danach die App über das neue Symbol öffnen. So bleibt dein Zugang sicher gespeichert.</p>`;
+    return `<div class="card install"><div class="row"><b>${IOS ? 'Als App auf den Home-Bildschirm legen' : 'Als App auf dem Handy installieren'}</b><img src="icons/icon-192.png" alt="" width="40" height="40"></div>${steps}
+      <div class="acts">${installEvt ? '<button class="pri" data-act="install">App installieren</button>' : '<button class="pri" data-act="insthide" data-id="done">Erledigt</button>'}${always ? '' : '<button class="ghost" data-act="insthide" data-id="later">Später</button>'}</div></div>`;
+  }
   const unreadNotes = () => (S.notes || []).filter(n => !n.read).length;
   const lessonOpts = (dir, sel) => LESSONS.map(l => `<option value="${l[0]}"${+sel === l[0] ? ' selected' : ''}>${l[0]}. Std. · ${dir === 'hin' ? l[1] : l[2]}</option>`).join('');
   const offerWhen = o => [o.arr ? 'Hinweg ' + lessonText('hin', arrL(o)) : '', o.back ? 'Rückweg ' + lessonText('rueck', backL(o)) : ''].filter(Boolean).join(' · ');
@@ -161,7 +180,7 @@
     const asD = S.bookings.filter(b => b.driverId === me.id && b.status === 'bestätigt');
     const req = S.bookings.filter(b => b.driverId === me.id && b.status === 'angefragt');
     const late = S.bills.filter(x => x.rider === me.id && x.closed && x.status === 'offen' && x.daysOpen > 7);
-    let h = `<h2>Hallo ${esc(me.name.split(' ')[0])}</h2>${bdgs(me.badges)}`;
+    let h = `<h2>Hallo ${esc(me.name.split(' ')[0])}</h2>${bdgs(me.badges)}` + installCard(false);
     if (me.status === 'wartet') h += `<div class="card soft"><b>Warte auf Freigabe</b><p class="mut">Du bist unter 18. Sobald die Schule das Einverständnis deiner Eltern freigegeben hat, kannst du Fahrten anfragen. Suchen kannst du schon jetzt.</p></div>`;
     late.forEach(x => h += `<div class="card bill offen"><b>Erinnerung</b><p class="mut">Deine Abrechnung ${monthName(x.month)} an ${esc(U(x.driver).name)} (${money(x.amount)}) ist seit ${x.daysOpen} Tagen offen.</p><div class="acts"><button class="pri" data-tab="kosten">Zur Abrechnung</button></div></div>`);
     S.feedback.forEach(f => {
@@ -378,6 +397,7 @@
       ${me.u18 ? `<div class="card"><div class="row"><b>Unter 18</b><span class="tag ${me.status === 'aktiv' ? 'ok' : 'warn'}">${me.status === 'aktiv' ? 'Einverständnis freigegeben' : 'wartet auf Freigabe'}</span></div><p class="mut">Die Schule gibt dich frei, sobald das Einverständnis deiner Eltern vorliegt.</p></div>` : ''}
       <div class="card"><b>Wohnort ändern</b><div class="f">${placeField('p-place', me.place, 'Wohnort / Stadtteil')}<button class="pri" data-act="saveplace">Wohnort speichern</button></div><p class="note">Gilt für neue Anfragen. Bestehende Fahrgemeinschaften bleiben, wie sie sind.</p></div>
       <div class="card"><b>Deine Abzeichen</b><p class="mut">Andere sehen nur die erreichten.</p>${Object.keys(BDESC).map(b => { const has = me.badges.indexOf(b) >= 0; return `<div class="li"><span class="bdg${has ? '' : ' off'}">${b}</span><span class="mut" style="font-size:14px">${has ? 'erreicht' : BDESC[b]}</span></div>`; }).join('')}</div>
+      ${installCard(true)}
       <div class="card soft"><b>Testversion</b><p class="mut">Dein Zugang ist nur auf diesem Gerät gespeichert. Wenn du dich abmeldest, kommst du nicht mehr in dieses Konto zurück.</p><div class="acts"><button class="ghost" data-act="logout">Auf diesem Gerät abmelden</button></div></div>`;
   };
 
@@ -492,6 +512,8 @@
     else if (a === 'fbprob') { UI.fbOpen = id; render(); }
     else if (a === 'fbback') { UI.fbOpen = null; render(); }
     else if (a === 'fbsend') { UI.fbOpen = null; act('feedback', { bookingId: b.dataset.b, date: b.dataset.d, kind: 'problem', text: ($('#fb-text') || {}).value || '' }, 'Vertraulich an die Schule gesendet'); }
+    else if (a === 'install') { if (installEvt) { installEvt.prompt(); installEvt.userChoice.then(c => { if (c.outcome === 'accepted') LS.set('jdbk_inst', 'done'); installEvt = null; render(); }); } }
+    else if (a === 'insthide') { LS.set('jdbk_inst', id); render(); }
     else if (a === 'logout') { if (b.dataset.sure) { LS.del('jdbk_token'); token = null; S = null; render(); } else { b.dataset.sure = '1'; b.textContent = 'Wirklich abmelden? Nochmal tippen'; } }
   });
   document.addEventListener('change', e => {

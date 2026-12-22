@@ -167,3 +167,8 @@ button.danger{color:var(--warn);border-color:var(--warn);background:transparent}
 .menu{position:absolute;right:8px;top:44px;z-index:3;background:var(--card);border:1px solid var(--line);border-radius:12px;box-shadow:0 8px 24px rgba(0,0,0,.18);display:grid;min-width:220px;max-width:calc(100% - 16px);overflow:hidden}
 .menu button{border:0;border-radius:0;text-align:left;font-weight:600;border-bottom:1px solid var(--line);background:transparent}
 .menu button:last-child{border-bottom:0}
+/* Installations-Hinweis */
+.card.install{border-color:var(--blue2);background:light-dark(#eef5ff,#10213a)}
+.card.install img{border-radius:10px}
+.isteps{margin:8px 0;padding-left:22px;display:grid;gap:4px;font-size:15px}
+.ico{display:inline-block;min-width:22px;text-align:center;font-weight:800;border:1px solid var(--line);border-radius:6px;background:var(--card);padding:0 4px}
