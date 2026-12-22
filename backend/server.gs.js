@@ -214,13 +214,15 @@ function handle(q) {
 }
 function register(q) {
   if (String(q.code || '').trim().toUpperCase() !== JOIN_CODE.toUpperCase()) throw new Error('Der Zugangscode stimmt nicht.');
-  const name = clean(q.name, 40), kl = clean(q.klasse, 12);
+  const name = clean(q.name, 40), kl = normKlasse(q.klasse);
   if (!name || !kl) throw new Error('Bitte Name, Klasse und Wohnort angeben.');
   const place = ensurePlace(q);
   const u = { id: uid(), token: Utilities.getUuid() + Utilities.getUuid(), name: name, klasse: kl, place: place, u18: q.u18 ? 'ja' : '', status: q.u18 ? 'wartet' : 'aktiv', created: now() };
   add('Users', u);
   return { ok: true, token: u.token };
 }
+// Klassen einheitlich speichern: Großbuchstaben, ohne Leerzeichen (bü 25 a → BÜ25A)
+function normKlasse(s) { return clean(s, 20).toUpperCase().replace(/\s+/g, '').slice(0, 12); }
 function needActive(me) { if (me.status !== 'aktiv') throw new Error('Unter 18: Die Schule muss zuerst das Einverständnis deiner Eltern freigeben.'); }
 function partyOf(me, id) {
   const b = rows('Bookings').find(x => x.id === id);

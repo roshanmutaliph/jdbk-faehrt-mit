@@ -388,16 +388,19 @@
       <form class="f" id="reg">
         <label>Zugangscode<input id="r-code" autocomplete="off" required></label>
         <label>Vorname und erster Buchstabe des Nachnamens<input id="r-name" maxlength="40" placeholder="z. B. Lea K." required></label>
-        <label>Klasse<input id="r-kl" maxlength="12" placeholder="z. B. BÜ 25a" required></label>
+        <label>Klasse<input id="r-kl" maxlength="12" placeholder="z. B. BÜ25A" autocapitalize="characters" autocomplete="off" spellcheck="false" required></label>
         ${placeField('r-place', '', 'Wohnort / Stadtteil', ' required').replace('<select id="r-place" required>', '<select id="r-place" required><option value="">bitte wählen</option>')}
         <label class="chk"><input type="checkbox" id="r-u18"> Ich bin unter 18</label>
         <button class="pri" type="submit" id="r-go">Los geht's</button>
       </form></main></div>`;
+    // Klasse einheitlich: nur Großbuchstaben, keine Leerzeichen (BÜ 25a → BÜ25A)
+    const kl = $('#r-kl'), normKl = v => v.toUpperCase().replace(/\s+/g, '');
+    kl.addEventListener('input', () => { const p = kl.selectionStart, n = normKl(kl.value); if (n !== kl.value) { const d = kl.value.length - n.length; kl.value = n; kl.setSelectionRange(Math.max(0, p - d), Math.max(0, p - d)); } });
     $('#reg').addEventListener('submit', async e => {
       e.preventDefault(); const b = $('#r-go'); b.disabled = true;
       try {
         if (!PLACES[$('#r-place').value]) throw new Error('Bitte einen Wohnort auswählen.');
-        const j = await call('register', Object.assign({ code: $('#r-code').value, name: $('#r-name').value, klasse: $('#r-kl').value, u18: $('#r-u18').checked }, withCoords($('#r-place').value)));
+        const j = await call('register', Object.assign({ code: $('#r-code').value, name: $('#r-name').value, klasse: normKl($('#r-kl').value), u18: $('#r-u18').checked }, withCoords($('#r-place').value)));
         token = j.token; LS.set('jdbk_token', token); await refresh(); toast('Willkommen bei JDBK fährt mit!');
       } catch (err) { toast(err.message, true); b.disabled = false; }
     });
