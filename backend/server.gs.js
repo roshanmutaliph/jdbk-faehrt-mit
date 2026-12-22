@@ -5,14 +5,16 @@ const ADMIN_CODE = '__ADMIN_CODE__'; // Code für den Lehrkraft-Bereich
 const TZ = 'Europe/Berlin';
 const SHEETS = {
   Users: ['id', 'token', 'name', 'klasse', 'place', 'u18', 'status', 'created'],
-  Offers: ['id', 'userId', 'place', 'days', 'arr', 'back', 'seats', 'free', 'active', 'created', 'maxDet'],
+  Offers: ['id', 'userId', 'place', 'days', 'arr', 'back', 'seats', 'free', 'active', 'created', 'maxDet', 'arrL', 'backL', 'route', 'stops', 'auto'],
   Bookings: ['id', 'offerId', 'riderId', 'driverId', 'day', 'dir', 'status', 'price', 'pick', 'start', 'end', 'created'],
   Cancels: ['bookingId', 'date', 'by', 'ts'],
   Messages: ['id', 'pair', 'from', 'text', 'ts'],
   Bills: ['key', 'status', 'via', 'updated'],
   Feedback: ['id', 'bookingId', 'date', 'from', 'about', 'kind', 'text', 'ts', 'status'],
   Places: ['name', 'lat', 'lon', 'created'],
-  Routes: ['key', 'km', 'min', 'created']
+  Routes: ['key', 'km', 'min', 'created'],
+  Requests: ['id', 'userId', 'place', 'dir', 'lesson', 'days', 'active', 'created'],
+  Notes: ['id', 'userId', 'text', 'tab', 'ts', 'read']
 };
 
 function doGet() { return json({ ok: true, app: 'JDBK fährt mit' }); }
@@ -73,6 +75,10 @@ function daysBetween(a, b) { return Math.round((new Date(b + 'T12:00:00') - new 
 function monthEnd(m) { const p = m.split('-').map(Number); return ymd(new Date(p[0], p[1], 0, 12)); }
 function pairKey(a, b) { return [a, b].sort().join('|'); }
 function sysMsg(a, b, text) { add('Messages', { id: uid(), pair: pairKey(a, b), from: 'system', text: text, ts: now() }); }
+function note(userId, text, tab) { add('Notes', { id: uid(), userId: userId, text: clean(text, 300), tab: tab || '', ts: now(), read: '' }); }
+const ddmm = s => { const d = String(s).split('-'); return d[2] + '.' + d[1] + '.'; };
+// Angebotszeile aus der Tabelle in das Format, mit dem quote() rechnet
+function offObj(o) { return { id: o.id, userId: o.userId, place: o.place, days: String(o.days).split(',').filter(Boolean), arr: o.arr, back: o.back, arrL: +o.arrL || 0, backL: +o.backL || 0, route: o.route === 'fest' ? 'fest' : 'flex', stops: String(o.stops || '').split('|').filter(Boolean), auto: o.auto === 'ja', seats: +o.seats, free: o.free === 'ja', maxDet: +o.maxDet || 10 }; }
 function cancelSet(D) { const s = {}; D.Cancels.forEach(c => s[c.bookingId + '|' + c.date] = c.by); return s; }
 function bookingDates(b, cs, t) {
   if (!b.start) return [];
@@ -129,7 +135,7 @@ function repriceGroup(D, offer, day, dir) {
   const users = {}; D.Users.forEach(u => users[u.id] = u);
   ensureRoutes([offer.place, 'SCHOOL'].concat(group.map(b => users[b.riderId].place)));
   group.forEach(b => {
-    const q = quote(offer, users[b.riderId].place, dir, group.length - 1);
+    const q = quote(offObj(offer), users[b.riderId].place, dir, group.length - 1);
     if (q && q.price < (+b.price || 0)) upd('Bookings', b._row, { price: q.price });
   });
 }
@@ -165,16 +171,30 @@ function ensureRoutes(names) {
     Object.keys(added).forEach(k => add('Routes', { key: k, km: added[k][0], min: added[k][1], created: now() }));
   } catch (e) { }
 }
-function ensurePlace(q) {
-  const name = clean(q.place, 40);
-  if (!name) throw new Error('Bitte einen Wohnort angeben.');
+// Wohnorte werden auf ca. 1 km gerundet, Haltepunkte (öffentliche Orte, fine) auf ca. 100 m.
+function ensurePlace(q, fine) {
+  const name = clean(q.place, 48);
+  if (!name) throw new Error('Bitte einen Ort angeben.');
   if (PLACES[name]) return name;
-  const lat = Math.round(+q.lat * 100) / 100, lon = Math.round(+q.lon * 100) / 100;
+  const f = fine ? 1000 : 100, lat = Math.round(+q.lat * f) / f, lon = Math.round(+q.lon * f) / f;
   if (!isFinite(lat) || !isFinite(lon) || !lat || !lon) throw new Error('Bitte den Ort über die Ortssuche auswählen.');
   if (kmBetween(SCHOOL, [lat, lon]) > 110) throw new Error('Dieser Ort ist zu weit von der Schule entfernt.');
   add('Places', { name: name, lat: lat, lon: lon, created: now() });
   PLACES[name] = [lat, lon];
   return name;
+}
+
+// Neues Angebot: alle passenden Suchaufträge anderer benachrichtigen.
+function notifyRequests(me, o) {
+  const reqs = rows('Requests').filter(r => r.active === 'ja' && r.userId !== me.id && String(r.days).split(',').some(d => o.days.indexOf(d) >= 0) && lessonGap(o, r.dir, r.lesson) >= 0);
+  if (!reqs.length) return;
+  const names = [o.place, 'SCHOOL'].concat(o.stops, reqs.map(r => r.place));
+  ensureRoutes(names.filter((n, i) => names.indexOf(n) === i).slice(0, 40));
+  reqs.forEach(r => {
+    const qt = quote(o, r.place, r.dir, 0); if (!qt || !qt.fits) return;
+    const days = String(r.days).split(',').filter(d => o.days.indexOf(d) >= 0).join(', ');
+    note(r.userId, `Neue passende Fahrt für deinen Suchauftrag: ${me.name} fährt ${days}, ${r.dir === 'hin' ? 'Hinweg ' + lessonText('hin', arrL(o)) : 'Rückweg ' + lessonText('rueck', backL(o))}${qt.fixed ? ', Haltepunkt ' + qt.at : ''}.`, 'suchen');
+  });
 }
 
 // ---------- Anfragen ----------
@@ -212,9 +232,10 @@ const A = {
     const D = load(), t = today(), bills = computeBills(D, t), bd = badges(D, bills, t);
     const users = {};
     D.Users.forEach(u => { if (u.status !== 'gesperrt') users[u.id] = { id: u.id, name: u.name, klasse: u.klasse, place: u.place, badges: bd[u.id] || [] }; });
-    const offers = D.Offers.filter(o => o.active === 'ja' && users[o.userId]).map(o => ({ id: o.id, userId: o.userId, place: o.place, days: o.days.split(',').filter(Boolean), arr: o.arr, back: o.back, seats: +o.seats, free: o.free === 'ja', maxDet: +o.maxDet || 10 }));
+    const offers = D.Offers.filter(o => o.active === 'ja' && users[o.userId]).map(offObj);
     const mine = D.Bookings.filter(b => b.riderId === me.id || b.driverId === me.id);
-    const ids = {}; mine.forEach(b => ids[b.id] = 1);
+    const ids = {}; mine.forEach(b => { ids[b.id] = 1; ids['o:' + b.offerId + ':' + b.dir] = 1; });
+    D.Offers.forEach(o => { if (o.userId === me.id) { ids['o:' + o.id + ':hin'] = 1; ids['o:' + o.id + ':rueck'] = 1; } });
     const cs = cancelSet(D);
     const given = {}; D.Feedback.forEach(f => { if (f.from === me.id) given[f.bookingId + '|' + f.date] = 1; });
     const fb = [];
@@ -231,6 +252,8 @@ const A = {
       msgs: D.Messages.filter(m => m.pair.split('|').indexOf(me.id) >= 0).slice(-400).map(m => ({ id: m.id, pair: m.pair, from: m.from, text: m.text, ts: m.ts })),
       bills: bills.filter(x => x.rider === me.id || x.driver === me.id),
       feedback: fb, today: t, cfg: CFG,
+      requests: D.Requests.filter(r => r.userId === me.id && r.active === 'ja').map(r => ({ id: r.id, place: r.place, dir: r.dir, lesson: +r.lesson, days: r.days.split(',').filter(Boolean), created: r.created })),
+      notes: D.Notes.filter(n => n.userId === me.id).slice(-40).reverse().map(n => ({ id: n.id, text: n.text, tab: n.tab, ts: n.ts, read: n.read === 'ja' })),
       routes: ROUTES,
       places: D.Places.reduce((m, p) => { m[p.name] = [+p.lat, +p.lon]; return m; }, {})
     };
@@ -254,12 +277,19 @@ const A = {
     if (!days.length) throw new Error('Bitte mindestens einen Wochentag wählen.');
     const hin = q.hin !== false, rueck = q.rueck !== false;
     if (!hin && !rueck) throw new Error('Bitte Hin- oder Rückfahrt anbieten.');
+    const lA = lessonOf(q.arrL), lB = lessonOf(q.backL);
+    if ((hin && !lA) || (rueck && !lB)) throw new Error('Bitte die Unterrichtsstunde auswählen.');
     // Pro Person und Wochentag höchstens eine Hin- und eine Rückfahrt
     const busy = [];
     rows('Offers').forEach(o => { if (o.userId === me.id && o.active === 'ja' && ((hin && o.arr) || (rueck && o.back))) String(o.days).split(',').forEach(d => { if (days.indexOf(d) >= 0 && busy.indexOf(d) < 0) busy.push(d); }); });
     if (busy.length) throw new Error('Für ' + DAYS.filter(d => busy.indexOf(d) >= 0).join(', ') + ' bietest du diese Fahrt schon an. Pro Tag ist nur eine Hin- und eine Rückfahrt möglich – beende sonst erst das alte Angebot.');
     const place = ensurePlace(q);
-    add('Offers', { id: uid(), userId: me.id, place: place, days: DAYS.filter(d => days.indexOf(d) >= 0).join(','), arr: hin ? tm(q.arr) : '', back: rueck ? tm(q.back) : '', seats: String(Math.min(4, Math.max(1, +q.seats || 1))), free: q.free ? 'ja' : '', active: 'ja', created: now(), maxDet: String(DETOURS.indexOf(+q.maxDet) >= 0 ? +q.maxDet : 10) });
+    const fixed = q.route === 'fest';
+    const stops = fixed ? (q.stops || []).slice(0, 6).map(st => ensurePlace(st, true)) : [];
+    if (fixed && !stops.length) throw new Error('Bitte mindestens einen Haltepunkt eintragen.');
+    const row = { id: uid(), userId: me.id, place: place, days: DAYS.filter(d => days.indexOf(d) >= 0).join(','), arr: hin ? lA[1] : '', back: rueck ? lB[2] : '', arrL: hin ? lA[0] : '', backL: rueck ? lB[0] : '', seats: String(Math.min(4, Math.max(1, +q.seats || 1))), free: q.free ? 'ja' : '', active: 'ja', created: now(), maxDet: String(DETOURS.indexOf(+q.maxDet) >= 0 ? +q.maxDet : 10), route: fixed ? 'fest' : 'flex', stops: stops.join('|'), auto: fixed && q.auto ? 'ja' : '' };
+    add('Offers', row);
+    notifyRequests(me, offObj(row));
   },
   offer_end(me, q) {
     const o = rows('Offers').find(x => x.id === q.id && x.userId === me.id);
@@ -269,8 +299,42 @@ const A = {
     rows('Bookings').forEach(b => {
       if (b.offerId !== o.id) return;
       if (b.status === 'angefragt') upd('Bookings', b._row, { status: 'abgelehnt' });
-      if (b.status === 'bestätigt') { upd('Bookings', b._row, { status: 'beendet', end: t }); sysMsg(b.riderId, b.driverId, 'Das Angebot wurde beendet. Die Fahrgemeinschaft endet heute.'); }
+      if (b.status === 'bestätigt') { upd('Bookings', b._row, { status: 'beendet', end: t }); sysMsg(b.riderId, b.driverId, 'Das Angebot wurde beendet. Die Fahrgemeinschaft endet heute.'); note(b.riderId, me.name + ' hat das Angebot beendet. Eure Fahrgemeinschaft (' + DAYN[b.day] + ') endet heute.', 'start'); }
     });
+  },
+  // Eigenes Angebot an einem Tag in einer Richtung absagen: gilt für alle Mitfahrenden dieses Tages.
+  offer_cancel_date(me, q) {
+    const o = rows('Offers').find(x => x.id === q.id && x.userId === me.id && x.active === 'ja');
+    if (!o) throw new Error('Angebot nicht gefunden.');
+    if (!isDate(q.date) || q.date < today()) throw new Error('Bitte ein Datum ab heute wählen.');
+    if (q.dir !== 'hin' && q.dir !== 'rueck') throw new Error('Ungültige Richtung.');
+    const day = DAYS[new Date(q.date + 'T12:00:00').getDay() - 1];
+    if (String(o.days).split(',').indexOf(day) < 0) throw new Error('An diesem Tag fährst du laut Angebot nicht.');
+    const cs = rows('Cancels'), key = 'o:' + o.id + ':' + q.dir;
+    if (!cs.some(c => c.bookingId === key && c.date === q.date)) add('Cancels', { bookingId: key, date: q.date, by: me.id, ts: now() });
+    rows('Bookings').forEach(b => {
+      if (b.offerId !== o.id || b.day !== day || b.dir !== q.dir || b.status !== 'bestätigt') return;
+      if (!cs.some(c => c.bookingId === b.id && c.date === q.date)) add('Cancels', { bookingId: b.id, date: q.date, by: me.id, ts: now() });
+      sysMsg(b.riderId, b.driverId, `${me.name} fährt am ${ddmm(q.date)} nicht (${q.dir === 'hin' ? 'Hinweg' : 'Rückweg'}).`);
+      note(b.riderId, `${me.name} hat die Fahrt am ${ddmm(q.date)} abgesagt (${q.dir === 'hin' ? 'Hinweg' : 'Rückweg'}).`, 'kalender');
+    });
+  },
+  request_create(me, q) {
+    const place = ensurePlace(q);
+    const days = (q.days || []).filter(d => DAYS.indexOf(d) >= 0);
+    if (!days.length) throw new Error('Bitte mindestens einen Wochentag wählen.');
+    if ((q.dir !== 'hin' && q.dir !== 'rueck') || !lessonOf(q.lesson)) throw new Error('Bitte Richtung und Stunde wählen.');
+    const mine = rows('Requests').filter(r => r.userId === me.id && r.active === 'ja');
+    if (mine.length >= 10) throw new Error('Du hast schon 10 Suchaufträge. Lösche erst einen alten.');
+    if (mine.some(r => r.place === place && r.dir === q.dir && +r.lesson === +q.lesson && r.days === days.join(','))) throw new Error('Diesen Suchauftrag hast du schon.');
+    add('Requests', { id: uid(), userId: me.id, place: place, dir: q.dir, lesson: String(+q.lesson), days: DAYS.filter(d => days.indexOf(d) >= 0).join(','), active: 'ja', created: now() });
+  },
+  request_end(me, q) {
+    const r = rows('Requests').find(x => x.id === q.id && x.userId === me.id);
+    if (r) upd('Requests', r._row, { active: '' });
+  },
+  notes_read(me) {
+    rows('Notes').forEach(n => { if (n.userId === me.id && n.read !== 'ja') upd('Notes', n._row, { read: 'ja' }); });
   },
   book(me, q) {
     needActive(me);
@@ -284,26 +348,40 @@ const A = {
     const taken = takenMap(D)[o.id + '|' + q.day + '|' + q.dir] || 0;
     if (taken >= +o.seats) throw new Error('Diese Fahrt ist leider schon voll.');
     ensureRoutes([o.place, me.place, 'SCHOOL']);
-    const qt = quote(o, me.place, q.dir, taken);
-    if (!qt.fits) throw new Error(`Der Umweg (${qt.detMin} Min.) ist größer, als die fahrende Person anbietet (${qt.maxDet} Min.).`);
-    add('Bookings', { id: uid(), offerId: o.id, riderId: me.id, driverId: o.userId, day: q.day, dir: q.dir, status: 'angefragt', price: qt.price, pick: qt.pick, start: '', end: '', created: now() });
-    sysMsg(me.id, o.userId, `Neue Anfrage: ${DAYN[q.day]}, ${q.dir === 'hin' ? 'Hinweg' : 'Rückweg'}, ${q.dir === 'hin' ? 'Abholung' : 'Ankunft'} ca. ${qt.pick} in ${me.place}.`);
+    const oo = offObj(o);
+    if (oo.route === 'fest') ensureRoutes(oo.stops.concat([o.place, 'SCHOOL']));
+    const qt = quote(oo, me.place, q.dir, taken);
+    if (!qt || !qt.fits) throw new Error(oo.route === 'fest' ? `Kein Haltepunkt dieser Route liegt höchstens ${CFG.stopKm} km von deinem Wohnort entfernt.` : `Der Umweg (${qt ? qt.detMin : '?'} Min.) ist größer, als die fahrende Person anbietet (${oo.maxDet} Min.).`);
+    const auto = oo.route === 'fest' && oo.auto;
+    const row = { id: uid(), offerId: o.id, riderId: me.id, driverId: o.userId, day: q.day, dir: q.dir, status: auto ? 'bestätigt' : 'angefragt', price: qt.price, pick: qt.pick, start: auto ? today() : '', end: '', created: now() };
+    add('Bookings', row);
+    const where = qt.fixed ? 'Haltepunkt ' + qt.at : me.place;
+    if (auto) {
+      repriceGroup(load(), o, q.day, q.dir);
+      sysMsg(me.id, o.userId, `Automatisch bestätigt: jeden ${DAYN[q.day]}, ${q.dir === 'hin' ? 'Einstieg' : 'Ausstieg'} ca. ${qt.pick} am ${where}.`);
+      note(o.userId, `${me.name} fährt ab jetzt ${DAYN[q.day]}s mit (${q.dir === 'hin' ? 'Hinweg' : 'Rückweg'}, ${where}) – automatisch bestätigt.`, 'kalender');
+      return { auto: true };
+    }
+    sysMsg(me.id, o.userId, `Neue Anfrage: ${DAYN[q.day]}, ${q.dir === 'hin' ? 'Hinweg' : 'Rückweg'}, ${q.dir === 'hin' ? 'Abholung' : 'Ankunft'} ca. ${qt.pick} in ${where}.`);
+    note(o.userId, `Neue Mitfahranfrage von ${me.name}: ${DAYN[q.day]}, ${q.dir === 'hin' ? 'Hinweg' : 'Rückweg'}.`, 'start');
   },
   booking_answer(me, q) {
     const D = load();
     const b = D.Bookings.find(x => x.id === q.id && x.driverId === me.id && x.status === 'angefragt');
     if (!b) throw new Error('Anfrage nicht gefunden.');
-    if (!q.accept) { upd('Bookings', b._row, { status: 'abgelehnt' }); sysMsg(b.riderId, b.driverId, 'Die Anfrage wurde leider abgelehnt.'); return; }
+    if (!q.accept) { upd('Bookings', b._row, { status: 'abgelehnt' }); sysMsg(b.riderId, b.driverId, 'Die Anfrage wurde leider abgelehnt.'); note(b.riderId, `${me.name} hat deine Anfrage (${DAYN[b.day]}) leider abgelehnt.`, 'suchen'); return; }
     const o = D.Offers.find(x => x.id === b.offerId);
     const taken = takenMap(D)[o.id + '|' + b.day + '|' + b.dir] || 0;
     if (taken >= +o.seats) throw new Error('Alle Plätze sind schon vergeben.');
     const rider = D.Users.find(u => u.id === b.riderId);
-    ensureRoutes([o.place, rider.place, 'SCHOOL']);
-    const qt = quote(o, rider.place, b.dir, taken);
+    const oo = offObj(o);
+    ensureRoutes([o.place, rider.place, 'SCHOOL'].concat(oo.stops));
+    const qt = quote(oo, rider.place, b.dir, taken);
     upd('Bookings', b._row, { status: 'bestätigt', start: today(), price: qt.price, pick: qt.pick });
     b.status = 'bestätigt'; b.price = String(qt.price);
     repriceGroup(D, o, b.day, b.dir);
     sysMsg(b.riderId, b.driverId, `Bestätigt: jeden ${DAYN[b.day]}, ${b.dir === 'hin' ? 'Abholung' : 'Ankunft'} ca. ${qt.pick}.`);
+    note(b.riderId, `${me.name} hat deine Anfrage angenommen: jeden ${DAYN[b.day]}, ${b.dir === 'hin' ? 'Abholung' : 'Ankunft'} ca. ${qt.pick}.`, 'kalender');
   },
   booking_cancel_date(me, q) {
     const b = partyOf(me, q.id);
@@ -312,6 +390,7 @@ const A = {
     add('Cancels', { bookingId: b.id, date: q.date, by: me.id, ts: now() });
     const d = q.date.split('-');
     sysMsg(b.riderId, b.driverId, `${me.name} hat die Fahrt am ${d[2]}.${d[1]}. abgesagt.`);
+    note(me.id === b.riderId ? b.driverId : b.riderId, `${me.name} hat die Fahrt am ${d[2]}.${d[1]}. abgesagt.`, 'kalender');
   },
   booking_end(me, q) {
     const b = partyOf(me, q.id);
@@ -368,7 +447,7 @@ function admin(q) {
   let rides7 = 0, km7 = 0; const months = {};
   D.Bookings.forEach(b => {
     const o = O[b.offerId], r = U[b.riderId]; if (!o || !r) return;
-    const qt = quote(o, r.place, b.dir, 0); if (!qt) return;
+    const qt = quote(offObj(o), r.place, b.dir, 0); if (!qt) return;
     bookingDates(b, cs, t).forEach(d => {
       months[d.slice(0, 7)] = (months[d.slice(0, 7)] || 0) + qt.shared;
       if (d >= week) { rides7++; km7 += qt.shared; }

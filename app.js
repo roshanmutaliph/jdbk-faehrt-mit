@@ -23,7 +23,7 @@
 
   let token = LS.get('jdbk_token');
   let S = null; // Daten vom Server
-  const UI = { tab: 'start', chat: null, q: null, draft: null, fbOpen: null, cancelOpen: null, busy: false, admin: null };
+  const UI = { tab: 'start', chat: null, q: null, draft: null, fbOpen: null, cancelOpen: null, busy: false, admin: null, pinfo: null, calMenu: null };
 
   // ---------- Server ----------
   async function call(action, data) {
@@ -67,7 +67,7 @@
   const placeOpts = sel => Object.keys(PLACES).sort((a, b) => a.localeCompare(b, 'de')).map(p => `<option${p === sel ? ' selected' : ''}>${esc(p)}</option>`).join('') + '<option value="__other">Anderer Ort … (eintippen)</option>';
   // Ortsfeld mit Ortssuche (OpenStreetMap) für Orte, die nicht in der Liste stehen
   const placeField = (id, sel, label, extra) => `<label>${label}<select id="${id}"${extra || ''}>${placeOpts(sel)}</select></label>
-    <div class="card soft" id="${id}-finder" hidden><b>Anderen Ort suchen</b><p class="mut">Ort oder Stadtteil eintippen, z. B. „Brauweiler“ oder „Köln-Heimersdorf“. Gespeichert wird nur die ungefähre Lage (ca. 1 km).</p>
+    <div class="card soft" id="${id}-finder" hidden><b>Anderen Ort suchen</b><p class="mut">${id === 'd-stop' ? 'Treffpunkt eintippen, z. B. „Bahnhof Pulheim“ oder „Rewe Brauweiler“.' : 'Ort oder Stadtteil eintippen, z. B. „Brauweiler“ oder „Köln-Heimersdorf“. Gespeichert wird nur die ungefähre Lage (ca. 1 km).'}</p>
       <div class="send" style="position:static;padding:0"><input id="${id}-q" placeholder="Ort oder Stadtteil" autocomplete="off"><button type="button" class="pri" data-act="pfsearch" data-for="${id}">Suchen</button></div>
       <div id="${id}-res" class="chips" style="margin-top:8px"></div></div>`;
   function placeName(r) {
@@ -86,8 +86,11 @@
       const url = 'https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&limit=8&countrycodes=de&accept-language=de&q=' + encodeURIComponent(q);
       const list = await fetch(url).then(r => r.json());
       const seen = {}, out = [];
+      const stop = id === 'd-stop', f = stop ? 1000 : 100;
       list.forEach(r => {
-        const lat = Math.round(+r.lat * 100) / 100, lon = Math.round(+r.lon * 100) / 100, name = placeName(r);
+        const lat = Math.round(+r.lat * f) / f, lon = Math.round(+r.lon * f) / f;
+        // Haltepunkte behalten ihren Namen (z. B. „Bahnhof Pulheim“), Wohnorte nur den Stadtteil
+        const base = placeName(r), name = (stop && r.name && base.indexOf(r.name) < 0 ? r.name + ', ' + base : base).slice(0, 48);
         if (!name || seen[name] || kmBetween(SCHOOL, [lat, lon]) > 110) return;
         seen[name] = 1; out.push({ name, lat, lon, km: Math.round(kmBetween(SCHOOL, [lat, lon])) });
       });
@@ -120,6 +123,35 @@
     return S.msgs.some(m => m.from !== S.me.id && m.ts > seen);
   }
   const openBills = () => S.bills.filter(x => x.rider === S.me.id && x.closed && x.status !== 'bestätigt');
+  const unreadNotes = () => (S.notes || []).filter(n => !n.read).length;
+  const lessonOpts = (dir, sel) => LESSONS.map(l => `<option value="${l[0]}"${+sel === l[0] ? ' selected' : ''}>${l[0]}. Std. · ${dir === 'hin' ? l[1] : l[2]}</option>`).join('');
+  const offerWhen = o => [o.arr ? 'Hinweg ' + lessonText('hin', arrL(o)) : '', o.back ? 'Rückweg ' + lessonText('rueck', backL(o)) : ''].filter(Boolean).join(' · ');
+  const offerRoute = o => o.route === 'fest' ? 'feste Route · Haltepunkte: ' + o.stops.map(esc).join(', ') + (o.auto ? ' · bestätigt automatisch' : '') : 'holt zu Hause ab (Umweg bis ' + o.maxDet + ' Min.)';
+  const routeNames = o => [o.place, 'SCHOOL'].concat(o.stops || []);
+  // „So entsteht der Preis“: Aufschlüsselung zum Antippen
+  function priceBox(m, key, price, freeName) {
+    const p = price == null ? m.price : price;
+    const head = `<span class="price"><b>${p ? money(p) + ' pro Fahrt' : 'kostenlos'}</b><button class="link" data-act="pinfo" data-id="${key}" aria-expanded="${UI.pinfo === key}">So entsteht der Preis</button></span>`;
+    if (UI.pinfo !== key) return head;
+    let r = '';
+    if (!p && freeName !== undefined) r = `<p class="mut">${esc(freeName)} nimmt kostenlos mit.</p>`;
+    else {
+      if (!m.fixed) r += `<div class="pl"><span>Umweg für die fahrende Person: ${km1(m.det)} km × ${money(CFG.ppd)}</span><b>${money(m.pDet)}</b></div>`;
+      r += `<div class="pl"><span>Gemeinsame Strecke${m.fixed ? ' ab Haltepunkt' : ''}: ${km1(m.shared)} km × ${money(CFG.ppk)}</span><b>${money(m.pShared)}</b></div>`;
+      r += `<div class="pl sum"><span>Summe</span><b>${money(m.want)}</b></div>`;
+      if (m.capped) r += `<p class="mut">Obergrenze: Alle Mitfahrenden zusammen zahlen höchstens ${money(CFG.cap)} pro gefahrenem km. Bei ${m.riders} Mitfahrenden sind das für dich höchstens ${money(m.capPer)}.</p>`;
+      r += `<p class="mut">Abgerundet auf 10 Cent. Kein Gewinn: Der Betrag deckt nur Sprit und Verschleiß. ${m.real ? '' : 'Strecke geschätzt, wird genauer, sobald die Straßenroute berechnet ist.'}</p>`;
+    }
+    return head + `<div class="pbox">${r}</div>`;
+  }
+  // Ablauf der Fahrt als Zeitleiste: Start – Abholung – Schule (Rückweg umgekehrt)
+  function routeStrip(o, m, dir, riderName) {
+    const startN = esc(o.place), at = (m.fixed ? 'Haltepunkt ' : '') + esc(m.at);
+    const pts = dir === 'hin'
+      ? [[m.homeT, 'Abfahrt ' + startN], [m.pick, (m.fixed ? 'Einstieg ' : 'Abholung ') + esc(riderName) + ' · ' + at + (m.detMin ? ` <span class="mut">(+${m.detMin} Min. Umweg)</span>` : '')], [m.schoolT, 'Ankunft Schule']]
+      : [[m.schoolT, 'Abfahrt Schule'], [m.pick, (m.fixed ? 'Ausstieg ' : 'Absetzen ') + esc(riderName) + ' · ' + at + (m.detMin ? ` <span class="mut">(+${m.detMin} Min. Umweg)</span>` : '')], [m.homeT, 'Ankunft ' + startN]];
+    return `<ol class="strip">${pts.map((x, i) => `<li class="${i === 1 ? 'mid' : ''}"><time>${x[0]}</time><span>${x[1]}</span></li>`).join('')}</ol>`;
+  }
 
   // ---------- Ansichten ----------
   const V = {};
@@ -139,7 +171,19 @@
         : `<div class="card"><b>Wie war die Fahrt mit ${n} am ${dmy(f.date)}?</b><p class="mut">Freiwillig, ein Tipp genügt.</p><div class="chips"><button data-act="fb" data-k="gut" data-b="${f.bookingId}" data-d="${f.date}">Alles gut</button><button data-act="fb" data-k="puenktlich" data-b="${f.bookingId}" data-d="${f.date}">War pünktlich</button><button data-act="fbprob" data-id="${f.bookingId + f.date}">Gab ein Problem</button></div></div>`;
     });
     if (req.length) {
-      h += `<h3>Anfragen an dich</h3>` + req.map(b => { const r = U(b.riderId); return `<div class="card"><div class="row"><b>${esc(r.name)} <span class="mut">${esc(r.klasse)}</span></b><span class="tag pend">neu</span></div>${bdgs(r.badges)}<p class="mut">jeden ${DAYN[b.day]}, ${dirN(b.dir)} · ${b.dir === 'hin' ? 'Abholung' : 'Ankunft'} ca. ${b.pick} in ${esc(r.place)} · ${b.price ? money(b.price) + ' pro Fahrt' : 'kostenlos'}</p><div class="acts"><button class="pri" data-act="answer" data-id="${b.id}" data-ok="1">Annehmen</button><button data-act="answer" data-id="${b.id}">Ablehnen</button><button class="ghost" data-act="chat" data-id="${b.riderId}">Chat</button></div></div>`; }).join('');
+      h += `<h3>Anfragen an dich</h3>` + req.map(b => {
+        const r = U(b.riderId), o = offer(b.offerId);
+        if (!o) return '';
+        loadRoutes(routeNames(o).concat([r.place]));
+        const m = quote(o, r.place, b.dir, S.taken[o.id + '|' + b.day + '|' + b.dir] || 0);
+        if (!m) return '';
+        return `<div class="card req"><div class="row"><b>${esc(r.name)} <span class="mut">${esc(r.klasse)}</span></b><span class="tag pend">angefragt</span></div>${bdgs(r.badges)}
+          <p class="mut">jeden ${DAYN[b.day]} · ${dirN(b.dir)} ${lessonText(b.dir, b.dir === 'hin' ? arrL(o) : backL(o))}</p>
+          <div class="facts"><div><span>Preis</span>${priceBox(m, 'r' + b.id, b.price, o.free ? 'Du' : undefined)}</div><div><span>${b.dir === 'hin' ? 'Deine Abfahrt' : 'Deine Ankunft zu Hause'}</span><b>${m.homeT}</b></div>
+          <div><span>${b.dir === 'hin' ? 'Abholort' : 'Absetzort'} · ${m.pick}</span><b>${m.fixed ? 'Haltepunkt ' : ''}${esc(m.at)}</b></div><div><span>${b.dir === 'hin' ? 'Ankunft Schule' : 'Abfahrt Schule'}</span><b>${m.schoolT}</b></div></div>
+          ${routeStrip(o, m, b.dir, r.name.split(' ')[0])}
+          <div class="acts"><button data-act="chat" data-id="${b.riderId}">Nachricht</button><button class="pri" data-act="answer" data-id="${b.id}" data-ok="1">Akzeptieren</button><button class="danger" data-act="answer" data-id="${b.id}">Ablehnen</button></div></div>`;
+      }).join('');
     }
     h += `<h3>Deine Mitfahrten</h3>`;
     h += asR.length ? asR.map(b => rideCard(b, b.driverId, true)).join('') : `<div class="empty">Noch keine Mitfahrten. Unter „Suchen“ findest du passende Fahrgemeinschaften.</div>`;
@@ -163,36 +207,39 @@
   }
 
   V.suchen = function () {
-    const q = UI.q || (UI.q = { from: S.me.place, day: DAYS[Math.max(0, Math.min(4, new Date().getDay() - 1))], dir: 'hin', time: '07:45' });
+    const q = UI.q || (UI.q = { from: S.me.place, day: DAYS[Math.max(0, Math.min(4, new Date().getDay() - 1))], dir: 'hin', lesson: 1 });
     const res = [];
     const dayOffers = S.offers.filter(o => o.userId !== S.me.id && o.days.indexOf(q.day) >= 0);
-    loadRoutes([q.from, 'SCHOOL'].concat(dayOffers.map(o => o.place)));
-    S.offers.forEach(o => {
-      if (o.userId === S.me.id || o.days.indexOf(q.day) < 0 || !(q.dir === 'hin' ? o.arr : o.back)) return;
+    let names = [q.from]; dayOffers.forEach(o => names = names.concat(routeNames(o)));
+    loadRoutes(names);
+    dayOffers.forEach(o => {
+      const gap = lessonGap(o, q.dir, q.lesson); if (gap < 0) return;
       const taken = S.taken[o.id + '|' + q.day + '|' + q.dir] || 0;
       const m = quote(o, q.from, q.dir, taken); if (!m || !m.fits) return;
-      const t = q.dir === 'hin' ? o.arr : o.back;
-      const diff = q.dir === 'hin' ? mins(q.time) - mins(t) : mins(t) - mins(q.time);
-      if (diff < 0 || diff > CFG.win) return;
-      res.push(Object.assign(m, { o, taken, full: taken >= o.seats, score: m.detMin * 2 + diff / 5 }));
+      res.push(Object.assign(m, { o, taken, gap, full: taken >= o.seats, score: m.detMin * 2 + m.stopKm * 3 + gap * 20 }));
     });
     res.sort((a, b) => a.full - b.full || a.score - b.score);
+    const l = lessonOf(q.lesson);
     let h = `<h2>Mitfahrt suchen</h2><div class="f">
       ${placeField('q-from', q.from, 'Startort')}
+      <div class="seg"><button data-act="dir" data-id="hin" class="${q.dir === 'hin' ? 'on' : ''}">Hinweg zur Schule</button><button data-act="dir" data-id="rueck" class="${q.dir === 'rueck' ? 'on' : ''}">Rückweg nach Hause</button></div>
       <div class="f2"><label>Tag<select id="q-day">${DAYS.map(d => `<option value="${d}"${d === q.day ? ' selected' : ''}>${DAYN[d]}</option>`).join('')}</select></label>
-      <label>${q.dir === 'hin' ? 'Ankunft spätestens' : 'Unterricht endet'}<input type="time" id="q-time" value="${q.time}"></label></div>
-      <div class="seg"><button data-act="dir" data-id="hin" class="${q.dir === 'hin' ? 'on' : ''}">Hinweg</button><button data-act="dir" data-id="rueck" class="${q.dir === 'rueck' ? 'on' : ''}">Rückweg</button></div></div>
-      <p class="mut">${res.length} passende Fahrt${res.length === 1 ? '' : 'en'} · Umweg so groß, wie die Fahrenden es erlauben · Zeitfenster ${CFG.win} Min.${routing ? ' · Straßenrouten werden berechnet …' : ''}</p>`;
+      <label>${q.dir === 'hin' ? 'Mein Unterricht beginnt' : 'Mein Unterricht endet'}<select id="q-lesson">${lessonOpts(q.dir, q.lesson)}</select></label></div></div>
+      <p class="mut">${res.length} passende Fahrt${res.length === 1 ? '' : 'en'} für ${DAYN[q.day]}, ${q.dir === 'hin' ? 'Ankunft vor ' + q.lesson + '. Std. (' + l[1] + ')' : 'Abfahrt nach ' + q.lesson + '. Std. (' + l[2] + ')'}${routing ? ' · Straßenrouten werden berechnet …' : ''}</p>`;
     h += res.map((m, i) => {
       const d = U(m.o.userId);
       const mineB = S.bookings.find(b => b.offerId === m.o.id && b.riderId === S.me.id && b.day === q.day && b.dir === q.dir && (b.status === 'angefragt' || b.status === 'bestätigt'));
-      const btn = mineB ? `<button disabled>${mineB.status === 'bestätigt' ? 'bestätigt' : 'angefragt'}</button>` : m.full ? '<button disabled>voll</button>' : S.me.status !== 'aktiv' ? '<button disabled>erst nach Freigabe</button>' : `<button class="pri" data-act="book" data-id="${m.o.id}">Anfragen</button>`;
-      return `<div class="card"><div class="row"><b>${esc(d.name)} <span class="mut" style="font-weight:600">${esc(d.klasse)}</span></b>${i === 0 && !m.full ? '<span class="tag pend">beste Wahl</span>' : ''}</div>${bdgs(d.badges)}
-        <p class="mut">${q.dir === 'hin' ? 'Abholung' : 'Ankunft bei dir'} ca. ${m.pick} · Umweg für ${esc(d.name.split(' ')[0])}: +${m.detMin} Min. (${km1(m.det)} km, erlaubt bis ${m.maxDet} Min.) · fährt ab ${esc(m.o.place)}${m.real ? '' : ' · geschätzt'}</p>
-        <p style="margin:4px 0"><b>${m.price ? money(m.price) + ' pro Fahrt' : 'kostenlos'}</b> · ${m.o.seats - m.taken} von ${m.o.seats} Plätzen frei</p>
-        ${m.capped ? `<p class="mut">Gedeckelt: ${m.riders} Mitfahrende teilen sich höchstens ${money(CFG.cap)} pro km.</p>` : ''}
+      const btn = mineB ? `<button disabled>${mineB.status === 'bestätigt' ? 'bestätigt' : 'angefragt'}</button>` : m.full ? '<button disabled>voll</button>' : S.me.status !== 'aktiv' ? '<button disabled>erst nach Freigabe</button>' : `<button class="pri" data-act="book" data-id="${m.o.id}">${m.o.route === 'fest' && m.o.auto ? 'Mitfahren' : 'Anfragen'}</button>`;
+      const when = q.dir === 'hin' ? lessonText('hin', arrL(m.o)) : lessonText('rueck', backL(m.o));
+      const where = m.fixed ? `Einstieg am Haltepunkt <b>${esc(m.at)}</b> (ca. ${km1(m.stopKm)} km von ${esc(q.from)})` : `${q.dir === 'hin' ? 'Abholung' : 'Absetzen'} in ${esc(q.from)} · Umweg für ${esc(d.name.split(' ')[0])}: +${m.detMin} Min.`;
+      return `<div class="card"><div class="row"><b>${esc(d.name)} <span class="mut" style="font-weight:600">${esc(d.klasse)}</span></b>${i === 0 && !m.full ? '<span class="tag pend">beste Wahl</span>' : ''}${m.fixed ? '<span class="tag">feste Route</span>' : ''}</div>${bdgs(d.badges)}
+        <p class="mut">${q.dir === 'hin' ? 'Ankunft' : 'Abfahrt'} ${when}${m.gap ? ` · <span style="color:var(--warn)">${q.dir === 'hin' ? 'eine Stunde früher da' : 'fährt eine Stunde später'}</span>` : ''} · ca. ${m.pick} ${q.dir === 'hin' ? 'Abfahrt bei dir' : 'Ankunft bei dir'}</p>
+        <p class="mut">${where} · fährt ab ${esc(m.o.place)}${m.real ? '' : ' · geschätzt'} · ${m.o.seats - m.taken} von ${m.o.seats} Plätzen frei${m.o.route === 'fest' && m.o.auto ? ' · sofort bestätigt' : ''}</p>
+        <div style="margin:6px 0">${priceBox(m, 's' + m.o.id + q.dir, null, m.o.free ? d.name.split(' ')[0] : undefined)}</div>
         <div class="acts">${btn}<button class="ghost" data-act="chat" data-id="${m.o.userId}">Frage stellen</button></div></div>`;
-    }).join('') || `<div class="empty">Gerade keine passende Fahrt. Probier einen anderen Tag, die andere Richtung oder einen Ort in der Nähe.</div>`;
+    }).join('') || `<div class="empty">Gerade keine passende Fahrt. Speichere die Suche als Suchauftrag – du bekommst einen Hinweis, sobald jemand Passendes anbietet.</div>`;
+    h += `<div class="card soft"><b>Als Suchauftrag speichern</b><p class="mut">Du bekommst einen Hinweis in der App, sobald jemand eine passende Fahrt anbietet (${q.dir === 'hin' ? 'Hinweg' : 'Rückweg'}, ${q.dir === 'hin' ? 'vor' : 'nach'} der ${q.lesson}. Std., ab ${esc(q.from)}).</p><div class="acts"><button class="pri" data-act="reqsave" data-id="one">Nur ${DAYN[q.day]}s</button><button data-act="reqsave" data-id="all">Jeden Schultag</button></div></div>`;
+    if ((S.requests || []).length) h += `<h3>Deine Suchaufträge</h3>` + S.requests.map(r => `<div class="card"><div class="row"><b>${r.dir === 'hin' ? 'Hinweg' : 'Rückweg'} ${lessonText(r.dir, r.lesson)}</b><span class="tag">${r.days.length === 5 ? 'Mo–Fr' : r.days.join(', ')}</span></div><p class="mut">ab ${esc(r.place)} · gespeichert am ${dmy(r.created.slice(0, 10))}</p><div class="acts"><button data-act="reqshow" data-id="${r.id}">Jetzt suchen</button><button class="ghost" data-act="reqend" data-id="${r.id}">Löschen</button></div></div>`).join('');
     return h;
   };
 
@@ -204,56 +251,87 @@
     const busyH = [], busyR = [];
     mine.forEach(o => o.days.forEach(x => { if (o.arr && busyH.indexOf(x) < 0) busyH.push(x); if (o.back && busyR.indexOf(x) < 0) busyR.push(x); }));
     const fullDays = DAYS.filter(x => busyH.indexOf(x) >= 0 && busyR.indexOf(x) >= 0);
-    const d = UI.draft || (UI.draft = { place: me.place, days: DAYS.slice(), hin: busyH.length < 5, rueck: busyR.length < 5, arr: '07:40', back: '15:30', seats: '3', free: false, maxDet: '10' });
+    const d = UI.draft || (UI.draft = { place: me.place, days: DAYS.slice(), hin: busyH.length < 5, rueck: busyR.length < 5, arrL: 1, backL: 8, seats: '3', free: false, maxDet: '10', route: 'flex', stops: [], auto: false });
     const blocked = x => (d.hin && busyH.indexOf(x) >= 0) || (d.rueck && busyR.indexOf(x) >= 0);
     UI.dayOk = DAYS.filter(x => !blocked(x)); // Auswahl bleibt erhalten, belegte Tage zählen nur nicht mit
     const why = x => busyH.indexOf(x) >= 0 && busyR.indexOf(x) >= 0 ? 'Hin- und Rückfahrt schon angeboten' : busyH.indexOf(x) >= 0 ? 'Hinfahrt schon angeboten' : 'Rückfahrt schon angeboten';
     const trip = (k, label, sub, tid, val, tlabel) => `<div class="trip${d[k] ? ' on' : ''}">
         <label class="trip-h"><span><span class="trip-t">${label}</span><span class="trip-s">${sub}</span></span><input type="checkbox" class="sw" id="d-${k}"${d[k] ? ' checked' : ''} aria-label="${label} anbieten"></label>
-        ${d[k] ? `<label class="trip-time">${tlabel}<input type="time" id="${tid}" value="${val}"></label>` : `<p class="trip-off">Keine ${label} – zum Anbieten einschalten</p>`}
+        ${d[k] ? `<label class="trip-time">${tlabel}<select id="${tid}">${lessonOpts(k === 'hin' ? 'hin' : 'rueck', val)}</select></label>` : `<p class="trip-off">Keine ${label} – zum Anbieten einschalten</p>`}
       </div>`;
     if (fullDays.length === 5) h += `<div class="card soft"><b>Alle Schultage sind belegt</b><p class="mut">Du bietest schon an jedem Tag eine Hin- und eine Rückfahrt an. Wenn du Zeiten ändern willst, beende erst das passende Angebot unten.</p></div>`;
     else h += `<div class="f">
       ${placeField('d-place', d.place, 'Startort')}
       <div><p style="font-size:14px;font-weight:600;margin:0 0 6px">Welche Fahrten bietest du an?</p>
-      <div class="trips">${trip('hin', 'Hinfahrt', 'zur Schule', 'd-arr', d.arr, 'Ankunft an der Schule')}${trip('rueck', 'Rückfahrt', 'nach Hause', 'd-back', d.back, 'Abfahrt ab Schule')}</div>
+      <div class="trips">${trip('hin', 'Hinfahrt', 'zur Schule', 'd-arr', d.arrL, 'Ankunft vor Beginn der')}${trip('rueck', 'Rückfahrt', 'nach Hause', 'd-back', d.backL, 'Abfahrt nach Ende der')}</div>
       ${!d.hin && !d.rueck ? '<p class="trip-warn">Bitte mindestens eine Fahrt einschalten.</p>' : ''}</div>
       <div><p style="font-size:14px;font-weight:600;margin:0 0 4px">Wochentage</p><div class="days">${DAYS.map(x => blocked(x) ? `<button class="busy" disabled title="${DAYN[x]}: ${why(x)}">${x}</button>` : `<button data-act="dday" data-id="${x}" class="${d.days.indexOf(x) >= 0 ? 'on' : ''}" aria-pressed="${d.days.indexOf(x) >= 0}">${x}</button>`).join('')}</div><p class="days-key">Grün: Ich fahre zur Schule · Rot: kein Schultag${DAYS.some(blocked) ? ' · Grau: schon angeboten' : ''}</p></div>
       <p class="note">Pro Tag kannst du eine Hin- und eine Rückfahrt anbieten. Für andere Zeiten an einem belegten Tag beende erst das alte Angebot.</p>
       <div class="f2"><label>Freie Plätze<select id="d-seats">${[1, 2, 3, 4].map(n => `<option${String(n) === d.seats ? ' selected' : ''}>${n}</option>`).join('')}</select></label>
       <label class="chk" style="align-self:end;min-height:44px"><input type="checkbox" id="d-free"${d.free ? ' checked' : ''}> kostenlos mitnehmen</label></div>
-      <label>Wie viel Umweg ist für dich okay?<select id="d-maxdet">${DETOURS.map(n => `<option value="${n}"${String(n) === String(d.maxDet) ? ' selected' : ''}>bis ${n} Minuten${n === 3 ? ' (nur direkt auf meinem Weg)' : ''}</option>`).join('')}</select></label>
+      <div><p style="font-size:14px;font-weight:600;margin:0 0 6px">Wie nimmst du mit?</p>
+      <div class="seg"><button data-act="droute" data-id="flex" class="${d.route === 'flex' ? 'on' : ''}">Ich hole zu Hause ab</button><button data-act="droute" data-id="fest" class="${d.route === 'fest' ? 'on' : ''}">Feste Route mit Haltepunkten</button></div></div>
+      ${d.route === 'flex' ? `<label>Wie viel Umweg ist für dich okay?<select id="d-maxdet">${DETOURS.map(n => `<option value="${n}"${String(n) === String(d.maxDet) ? ' selected' : ''}>bis ${n} Minuten${n === 3 ? ' (nur direkt auf meinem Weg)' : ''}</option>`).join('')}</select></label>`
+        : `<div class="card soft" style="margin:0"><b>Haltepunkte</b><p class="mut">Mitfahrende steigen an diesen Punkten ein und aus – du machst keinen Umweg. Angezeigt wird dein Angebot allen, die höchstens ${CFG.stopKm} km von einem Haltepunkt entfernt wohnen. Gut geeignet: Bahnhöfe, Bushaltestellen, Parkplätze.</p>
+          ${d.stops.length ? `<ol class="stops">${d.stops.map((st, i) => `<li><span>${esc(st)}</span><button class="ghost" data-act="stoprm" data-id="${i}" aria-label="${esc(st)} entfernen">Entfernen</button></li>`).join('')}</ol>` : '<p class="trip-warn">Noch kein Haltepunkt.</p>'}
+          ${d.stops.length < 6 ? placeField('d-stop', '', 'Haltepunkt hinzufügen').replace('<select id="d-stop">', '<select id="d-stop"><option value="">bitte wählen</option>') : ''}
+          <label class="trip-h" style="margin-top:10px"><span><span class="trip-t" style="font-size:15px">Anfragen automatisch bestätigen</span><span class="trip-s">Wer an einem Haltepunkt einsteigt, ist sofort dabei. Du wirst trotzdem benachrichtigt.</span></span><input type="checkbox" class="sw" id="d-auto"${d.auto ? ' checked' : ''}></label></div>`}
       <button class="pri" data-act="offer">Angebot veröffentlichen</button>
-      <p class="note">Der Preis pro Mitfahrt wird automatisch berechnet (${money(CFG.ppk)} pro km Strecke der Mitfahrenden, alle zusammen höchstens ${money(CFG.cap)} pro gefahrenem km).</p></div>`;
+      <p class="note">Der Preis pro Mitfahrt wird automatisch berechnet: Umweg-km × ${money(CFG.ppd)} plus gemeinsam gefahrene km × ${money(CFG.ppk)}. Alle Mitfahrenden zusammen zahlen höchstens ${money(CFG.cap)} pro gefahrenem km.</p></div>`;
     if (mine.length) h += `<h3>Deine Angebote</h3>` + mine.map(o => {
       const n = S.bookings.filter(b => b.offerId === o.id && b.status === 'bestätigt').length;
-      return `<div class="card"><div class="row"><b>${o.days.join(', ')}</b><span class="tag">${o.arr && o.back ? 'Hin + Rück' : o.arr ? 'nur Hin' : 'nur Rück'}</span><span class="tag">${o.seats} Plätze</span></div><p class="mut">ab ${esc(o.place)} · ${o.arr ? 'Hinfahrt: Ankunft ' + o.arr : 'keine Hinfahrt'} · ${o.back ? 'Rückfahrt: ab ' + o.back : 'keine Rückfahrt'} · Umweg bis ${o.maxDet} Min. · ${o.free ? 'kostenlos' : 'mit Kostenbeteiligung'} · ${n} feste Mitfahrt${n === 1 ? '' : 'en'}</p><div class="acts"><button class="ghost" data-act="offerend" data-id="${o.id}">Angebot beenden</button></div></div>`;
+      return `<div class="card"><div class="row"><b>${o.days.join(', ')}</b><span class="tag">${o.arr && o.back ? 'Hin + Rück' : o.arr ? 'nur Hin' : 'nur Rück'}</span><span class="tag">${o.seats} Plätze</span></div><p class="mut">ab ${esc(o.place)} · ${offerWhen(o)}</p><p class="mut">${offerRoute(o)} · ${o.free ? 'kostenlos' : 'mit Kostenbeteiligung'} · ${n} feste Mitfahrt${n === 1 ? '' : 'en'}</p><div class="acts"><button class="ghost" data-act="offerend" data-id="${o.id}">Angebot beenden</button></div></div>`;
     }).join('');
     return h;
   };
 
   V.kalender = function () {
     const base = new Date(S.today + 'T12:00:00'); const wd = base.getDay() || 7;
+    const ocx = (o, dir, date) => S.cancels.some(c => c.bookingId === 'o:' + o.id + ':' + dir && c.date === date);
+    const menu = (key, items) => `<button class="dots" data-act="calmenu" data-id="${key}" aria-label="Aktionen" aria-expanded="${UI.calMenu === key}">⋯</button>${UI.calMenu === key ? `<div class="menu">${items.join('')}</div>` : ''}`;
     let h = '';
     [0, 7].forEach(off => {
       const mon = new Date(base); mon.setDate(base.getDate() - wd + 1 + off);
-      const dates = DAYS.map((x, i) => { const d = new Date(mon); d.setDate(mon.getDate() + i); return ymd(d); });
-      h += `<h3>${off ? 'Nächste Woche' : 'Diese Woche'}</h3><table class="cal"><thead><tr><th>Tag</th><th>Hinweg</th><th>Rückweg</th></tr></thead><tbody>`;
+      h += `<h3>${off ? 'Nächste Woche' : 'Diese Woche'}</h3><div class="calw">`;
       DAYS.forEach((day, i) => {
-        const date = dates[i];
-        const cell = dir => {
-          let c = S.bookings.filter(b => b.day === day && b.dir === dir && b.status === 'bestätigt').map(b => {
-            const me = b.riderId === S.me.id, o = U(me ? b.driverId : b.riderId), x = cancelled(b, date);
-            return `<div class="${me ? '' : 'me'}">${x ? '<s>' : ''}${me ? 'mit ' : 'nimmst mit: '}${esc(o.name.split(' ')[0])} ${b.pick}${x ? '</s> abgesagt' : ''}</div>`;
-          }).join('');
-          c += S.offers.filter(o => o.userId === S.me.id && o.days.indexOf(day) >= 0 && (dir === 'hin' ? o.arr : o.back)).map(o => `<div class="me">Du fährst ${dir === 'hin' ? o.arr : o.back}</div>`).join('');
-          return c || '<span class="mut">–</span>';
-        };
-        h += `<tr><th>${day} ${dmy(date)}</th><td>${cell('hin')}</td><td>${cell('rueck')}</td></tr>`;
+        const dd = new Date(mon); dd.setDate(mon.getDate() + i); const date = ymd(dd), past = date < S.today;
+        let items = '';
+        ['hin', 'rueck'].forEach(dir => {
+          S.offers.filter(o => o.userId === S.me.id && o.days.indexOf(day) >= 0 && (dir === 'hin' ? o.arr : o.back)).forEach(o => {
+            const bs = S.bookings.filter(b => b.offerId === o.id && b.day === day && b.dir === dir);
+            const conf = bs.filter(b => b.status === 'bestätigt' && (!b.start || b.start <= date) && !cancelled(b, date)), pend = bs.filter(b => b.status === 'angefragt');
+            const cx = ocx(o, dir, date);
+            const st = cx ? ['off', 'Abgesagt'] : conf.length ? ['ok', conf.length + ' Mitfahrende'] : pend.length ? ['pend', pend.length + (pend.length === 1 ? ' Anfrage offen' : ' Anfragen offen')] : ['wait', 'Wartet auf Anfragen'];
+            const key = 'o' + o.id + dir + date;
+            const acts = [];
+            if (!past && !cx) acts.push(`<button data-act="ocancel" data-id="${o.id}" data-dir="${dir}" data-d="${date}">${conf.length ? 'Für diesen Tag absagen (alle werden benachrichtigt)' : 'An diesem Tag nicht fahren'}</button>`);
+            if (pend.length) acts.push(`<button data-tab="start">Anfragen ansehen</button>`);
+            acts.push(`<button data-tab="anbieten">Angebot ansehen</button>`);
+            items += `<div class="ce me${cx || past ? ' dim' : ''}"><div class="row"><b>${dir === 'hin' ? '→ Schule' : '→ nach Hause'} · ${lessonText(dir, dir === 'hin' ? arrL(o) : backL(o))}</b>${menu(key, acts)}</div>
+              <p>Du fährst${o.route === 'fest' ? ' (feste Route)' : ''}${conf.length ? ' · mit ' + conf.map(b => esc(U(b.riderId).name.split(' ')[0])).join(', ') : ''}</p><span class="st ${st[0]}">${st[1]}</span></div>`;
+          });
+          S.bookings.filter(b => b.riderId === S.me.id && b.day === day && b.dir === dir && (b.status === 'angefragt' || (b.status === 'bestätigt' && (!b.start || b.start <= date) && (!b.end || b.end >= date)))).forEach(b => {
+            const o = offer(b.offerId), dr = U(b.driverId), cx = cancelled(b, date) || (o && ocx(o, dir, date));
+            const st = cx ? ['off', 'Abgesagt'] : b.status === 'bestätigt' ? ['ok', 'Bestätigt'] : ['pend', 'Angefragt'];
+            const key = 'b' + b.id + date, acts = [];
+            if (b.status === 'bestätigt' && !past && !cx) acts.push(`<button data-act="cancel" data-id="${b.id}" data-d="${date}">Diesen Termin absagen</button>`);
+            acts.push(`<button data-act="chat" data-id="${b.driverId}">Nachricht an ${esc(dr.name.split(' ')[0])}</button>`);
+            if (b.status === 'angefragt') acts.push(`<button data-act="end" data-id="${b.id}">Anfrage zurückziehen</button>`);
+            items += `<div class="ce${cx || past ? ' dim' : ''}"><div class="row"><b>${dir === 'hin' ? '→ Schule' : '→ nach Hause'}${o ? ' · ' + lessonText(dir, dir === 'hin' ? arrL(o) : backL(o)) : ''}</b>${menu(key, acts)}</div>
+              <p>Mit ${esc(dr.name)} · ${dir === 'hin' ? 'Abholung' : 'Ankunft'} ca. ${b.pick}</p><span class="st ${st[0]}">${st[1]}</span></div>`;
+          });
+        });
+        h += `<div class="cday${date === S.today ? ' today' : ''}"><div class="cdh">${DAYN[day]} <span class="mut">${dmy(date)}</span></div>${items || '<p class="mut" style="margin:4px 0">Keine Fahrten</p>'}</div>`;
       });
-      h += '</tbody></table>';
+      h += '</div>';
     });
-    return `<h2>Kalender</h2>` + h + `<p class="note">Gelb: du fährst selbst. Grau: du fährst mit. Einzelne Termine sagst du auf der Startseite ab.</p>`;
+    return `<h2>Kalender</h2>` + h + `<p class="note">Über „⋯“ an einer Fahrt kannst du einzelne Termine absagen oder Nachrichten schreiben.</p>`;
+  };
+
+  V.hinweise = function () {
+    const ns = S.notes || [];
+    if (unreadNotes()) setTimeout(() => call('notes_read').then(() => { (S.notes || []).forEach(n => n.read = true); }).catch(() => { }), 800);
+    return `<h2>Hinweise</h2>` + (ns.map(n => `<div class="card note-i${n.read ? '' : ' new'}"><p style="margin:0 0 4px">${esc(n.text)}</p><div class="row"><span class="mut" style="font-size:13px">${dmy(n.ts.slice(0, 10))} ${n.ts.slice(11, 16)}</span>${n.tab && TABN[n.tab] ? `<button class="link" data-tab="${n.tab}">Zu „${TABN[n.tab]}“</button>` : ''}</div></div>`).join('') || '<div class="empty">Noch keine Hinweise. Hier erscheinen neue Anfragen, Zusagen, Absagen und passende Fahrten zu deinen Suchaufträgen.</div>');
   };
 
   V.kosten = function () {
@@ -276,7 +354,7 @@
       if (x.status !== 'bestätigt') a = `<div class="acts"><button class="pri" data-act="rcv" data-id="${esc(x.key)}">Geld erhalten</button>${x.status === 'gemeldet' ? `<button class="ghost" data-act="norcv" data-id="${esc(x.key)}">Nicht erhalten</button>` : ''}</div>`;
       return `<div class="card bill ${x.status}"><div class="row"><b>${monthName(x.month)} · von ${esc(o.name)}</b>${tg(x.status)}</div><div class="row"><span class="mut">${x.n} Fahrt${x.n === 1 ? '' : 'en'}${x.status === 'gemeldet' ? ' · gemeldet: ' + esc(x.via) : ''}${x.closed ? '' : ' · Monat läuft noch'}</span><span class="amt">${money(x.amount)}</span></div>${a}</div>`;
     }).join('') || `<div class="empty">Noch keine Einnahmen.</div>`);
-    return h + `<p class="note">Obergrenze: alle Mitfahrenden einer Fahrt zusammen höchstens ${money(CFG.cap)} pro gefahrenem km. Die Schule sieht nur anonyme Zahlen.</p>`;
+    return h + `<p class="note">Preis pro Fahrt: Umweg-km × ${money(CFG.ppd)} plus gemeinsame km × ${money(CFG.ppk)}, alle Mitfahrenden zusammen höchstens ${money(CFG.cap)} pro gefahrenem km. Die Schule sieht nur anonyme Zahlen.</p>`;
   };
 
   V.chat = function () {
@@ -332,7 +410,7 @@
     const active = document.activeElement, keep = active && active.id ? { id: active.id, v: active.value } : null;
     const view = (V[UI.tab] || V.start)();
     const ini = S.me.name.split(' ').map(x => x[0]).join('').slice(0, 2).toUpperCase();
-    $('#root').innerHTML = `<div class="app"><header class="top"><div><b>JDBK fährt mit</b><small>Testversion</small></div><button class="av" data-tab="profil" aria-label="Profil">${esc(ini)}</button></header>
+    $('#root').innerHTML = `<div class="app"><header class="top"><div><b>JDBK fährt mit</b><small>Testversion</small></div><span class="hd-r"><button class="bell${UI.tab === 'hinweise' ? ' on' : ''}" data-tab="hinweise" aria-label="Hinweise${unreadNotes() ? ' (' + unreadNotes() + ' neu)' : ''}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10 21a2 2 0 0 0 4 0"/></svg>${unreadNotes() ? `<span class="cnt">${unreadNotes()}</span>` : ''}</button><button class="av" data-tab="profil" aria-label="Profil">${esc(ini)}</button></span></header>
       <main>${view}</main>
       <nav class="bn">${Object.keys(TABN).map(k => `<button data-tab="${k}" class="${UI.tab === k ? 'on' : ''}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICON[k]}</svg>${TABN[k]}${(k === 'chat' && unread() && UI.tab !== 'chat') || (k === 'kosten' && openBills().length) || (k === 'start' && S.bookings.some(b => b.driverId === S.me.id && b.status === 'angefragt') && UI.tab !== 'start') ? '<span class="dot"></span>' : ''}</button>`).join('')}</nav></div>`;
     if (keep) { const e = document.getElementById(keep.id); if (e && 'value' in e) { e.value = keep.v; e.focus(); } }
@@ -375,13 +453,21 @@
       if (!j.ok) toast(j.error, true); else toast('Gespeichert');
       return renderAdmin();
     }
-    if (b.dataset.tab) { UI.tab = b.dataset.tab; UI.chat = null; render(); window.scrollTo(0, 0); return; }
+    if (b.dataset.tab) { UI.tab = b.dataset.tab; UI.chat = null; UI.calMenu = null; render(); window.scrollTo(0, 0); return; }
     const a = b.dataset.act, id = b.dataset.id; if (!a) return;
     if (a === 'pfsearch') { placeSearch(b.dataset.for); return; }
     if (a === 'pfpick') { placePick(b.dataset.for, b.dataset.name, +b.dataset.lat, +b.dataset.lon); return; }
     if (a === 'saveplace') { const v = $('#p-place').value; if (PLACES[v]) act('profile_place', withCoords(v), 'Wohnort gespeichert'); return; }
-    if (a === 'dir') { UI.q.dir = id; UI.q.time = id === 'hin' ? '07:45' : '15:30'; render(); }
-    else if (a === 'book') act('book', { offerId: id, day: UI.q.day, dir: UI.q.dir }, 'Anfrage gesendet');
+    if (a === 'dir') { UI.q.dir = id; UI.q.lesson = id === 'hin' ? 1 : 8; render(); }
+    else if (a === 'book') { const o = offer(id); act('book', { offerId: id, day: UI.q.day, dir: UI.q.dir }, o && o.route === 'fest' && o.auto ? 'Du fährst mit – automatisch bestätigt' : 'Anfrage gesendet'); }
+    else if (a === 'pinfo') { UI.pinfo = UI.pinfo === id ? null : id; render(); }
+    else if (a === 'reqsave') { const q = UI.q; act('request_create', Object.assign({ dir: q.dir, lesson: q.lesson, days: id === 'all' ? DAYS.slice() : [q.day] }, withCoords(q.from)), 'Suchauftrag gespeichert'); }
+    else if (a === 'reqend') act('request_end', { id }, 'Suchauftrag gelöscht');
+    else if (a === 'reqshow') { const r = S.requests.find(x => x.id === id); if (r) { UI.q = { from: r.place, day: r.days.indexOf(UI.q.day) >= 0 ? UI.q.day : r.days[0], dir: r.dir, lesson: r.lesson }; render(); window.scrollTo(0, 0); } }
+    else if (a === 'droute') { UI.draft.route = id; render(); }
+    else if (a === 'stoprm') { UI.draft.stops.splice(+id, 1); render(); }
+    else if (a === 'calmenu') { UI.calMenu = UI.calMenu === id ? null : id; render(); }
+    else if (a === 'ocancel') { if (b.dataset.sure) { UI.calMenu = null; act('offer_cancel_date', { id, dir: b.dataset.dir, date: b.dataset.d }, 'Termin abgesagt'); } else { b.dataset.sure = '1'; b.textContent = 'Wirklich absagen? Nochmal tippen'; } }
     else if (a === 'answer') act('booking_answer', { id, accept: !!b.dataset.ok }, b.dataset.ok ? 'Angenommen' : 'Abgelehnt');
     else if (a === 'chat') { UI.tab = 'chat'; UI.chat = id; render(); window.scrollTo(0, document.body.scrollHeight); }
     else if (a === 'chatback') { UI.chat = null; render(); }
@@ -389,10 +475,10 @@
     else if (a === 'chip') { await act('msg_send', { to: UI.chat, text: b.textContent }); window.scrollTo(0, document.body.scrollHeight); }
     else if (a === 'cancelopen') { UI.cancelOpen = id; render(); }
     else if (a === 'cancelback') { UI.cancelOpen = null; render(); }
-    else if (a === 'cancel') { UI.cancelOpen = null; act('booking_cancel_date', { id, date: b.dataset.d }, 'Termin abgesagt'); }
+    else if (a === 'cancel') { UI.cancelOpen = null; UI.calMenu = null; act('booking_cancel_date', { id, date: b.dataset.d }, 'Termin abgesagt'); }
     else if (a === 'end') { if (b.dataset.sure) act('booking_end', { id }, 'Erledigt'); else { b.dataset.sure = '1'; b.textContent = 'Wirklich? Nochmal tippen'; b.classList.remove('ghost'); } }
     else if (a === 'dday') { const d = UI.draft; d.days = d.days.indexOf(id) >= 0 ? d.days.filter(x => x !== id) : DAYS.filter(x => x === id || d.days.indexOf(x) >= 0); render(); }
-    else if (a === 'offer') { const d = UI.draft; if (!d.hin && !d.rueck) { toast('Bitte Hin- oder Rückfahrt einschalten.'); return; } const days = d.days.filter(x => (UI.dayOk || DAYS).indexOf(x) >= 0); if (!days.length) { toast('Bitte mindestens einen Wochentag wählen.'); return; } act('offer_create', Object.assign({}, d, { days }, withCoords(d.place)), 'Angebot veröffentlicht').then(ok => { if (ok) { UI.draft = null; render(); } }); }
+    else if (a === 'offer') { const d = UI.draft; if (!d.hin && !d.rueck) { toast('Bitte Hin- oder Rückfahrt einschalten.'); return; } const days = d.days.filter(x => (UI.dayOk || DAYS).indexOf(x) >= 0); if (!days.length) { toast('Bitte mindestens einen Wochentag wählen.'); return; } if (d.route === 'fest' && !d.stops.length) { toast('Bitte mindestens einen Haltepunkt eintragen.'); return; } act('offer_create', Object.assign({}, d, { days, stops: d.route === 'fest' ? d.stops.map(withCoords) : [] }, withCoords(d.place)), 'Angebot veröffentlicht').then(ok => { if (ok) { UI.draft = null; render(); } }); }
     else if (a === 'offerend') { if (b.dataset.sure) act('offer_end', { id }, 'Angebot beendet'); else { b.dataset.sure = '1'; b.textContent = 'Wirklich beenden? Nochmal tippen'; } }
     else if (a === 'pay') act('bill_set', { key: id, status: 'gemeldet', via: b.dataset.via }, 'Als bezahlt gemeldet');
     else if (a === 'rcv') act('bill_set', { key: id, status: 'bestätigt' }, 'Erhalt bestätigt');
@@ -408,10 +494,12 @@
     if (t.tagName === 'SELECT' && t.value === '__other') { const f = $('#' + i + '-finder'); if (f) { f.hidden = false; $('#' + i + '-q').focus(); } return; }
     if (i === 'q-from') { UI.q.from = t.value; render(); }
     else if (i === 'q-day') { UI.q.day = t.value; render(); }
-    else if (i === 'q-time' && t.value) { UI.q.time = t.value; render(); }
+    else if (i === 'q-lesson') { UI.q.lesson = +t.value; render(); }
     else if (i === 'd-place') UI.draft.place = t.value;
-    else if (i === 'd-arr') UI.draft.arr = t.value;
-    else if (i === 'd-back') UI.draft.back = t.value;
+    else if (i === 'd-arr') UI.draft.arrL = +t.value;
+    else if (i === 'd-back') UI.draft.backL = +t.value;
+    else if (i === 'd-auto') UI.draft.auto = t.checked;
+    else if (i === 'd-stop' && t.value && PLACES[t.value]) { if (UI.draft.stops.indexOf(t.value) < 0) UI.draft.stops.push(t.value); render(); }
     else if (i === 'd-seats') UI.draft.seats = t.value;
     else if (i === 'd-free') UI.draft.free = t.checked;
     else if (i === 'd-hin' || i === 'd-rueck') { UI.draft[i.slice(2)] = t.checked; render(); }

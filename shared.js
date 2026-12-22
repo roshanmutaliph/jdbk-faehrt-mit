@@ -1,7 +1,19 @@
 // Gemeinsame Logik für App und Backend (wird in Code.gs mit eingefügt).
 // Koordinaten sind ungefähre Ortsmitten. Entfernungen: Luftlinie x 1,3.
 var SCHOOL = [50.9615, 6.933]; // Joseph-DuMont-Berufskolleg, Escher Str. 217
-var CFG = { ppk: 0.10, cap: 0.20, win: 30, speed: 28 };
+// ppk: Preis je gemeinsam gefahrenem km, ppd: Preis je Umweg-km, cap: alle Mitfahrenden zusammen höchstens so viel je gefahrenem km (PBefG),
+// buf: Minuten Puffer vor Unterrichtsbeginn bzw. nach Unterrichtsende, stopKm: max. Entfernung zum Haltepunkt einer festen Route
+var CFG = { ppk: 0.10, ppd: 0.40, cap: 0.20, speed: 28, buf: 10, stopKm: 3 };
+// Stundenraster des JDBK – bitte mit dem echten Raster abgleichen: [Stunde, Beginn, Ende]
+var LESSONS = [[1, '07:45', '08:30'], [2, '08:30', '09:15'], [3, '09:30', '10:15'], [4, '10:15', '11:00'], [5, '11:15', '12:00'],
+  [6, '12:00', '12:45'], [7, '13:15', '14:00'], [8, '14:00', '14:45'], [9, '15:00', '15:45'], [10, '15:45', '16:30']];
+function lessonOf(n) { for (var i = 0; i < LESSONS.length; i++) if (LESSONS[i][0] === +n) return LESSONS[i]; return null; }
+// Für ältere Angebote mit Uhrzeit: erste Stunde, die nach der Ankunft beginnt, bzw. letzte Stunde, die vor der Abfahrt endet.
+function lessonFromArr(t) { if (!t) return 0; for (var i = 0; i < LESSONS.length; i++) if (mins(LESSONS[i][1]) >= mins(t)) return LESSONS[i][0]; return LESSONS[LESSONS.length - 1][0]; }
+function lessonFromBack(t) { if (!t) return 0; var r = LESSONS[0][0]; for (var i = 0; i < LESSONS.length; i++) if (mins(LESSONS[i][2]) <= mins(t)) r = LESSONS[i][0]; return r; }
+function arrL(o) { return +o.arrL || lessonFromArr(o.arr); }
+function backL(o) { return +o.backL || lessonFromBack(o.back); }
+function lessonText(dir, n) { var l = lessonOf(n); if (!l) return ''; return dir === 'hin' ? 'vor ' + n + '. Std. (' + l[1] + ')' : 'nach ' + n + '. Std. (' + l[2] + ')'; }
 var DETOURS = [3, 5, 10, 15, 20]; // Auswahl für den maximalen Umweg der Fahrenden (Minuten)
 var DAYS = ['Mo', 'Di', 'Mi', 'Do', 'Fr'];
 var DAYN = { Mo: 'Montag', Di: 'Dienstag', Mi: 'Mittwoch', Do: 'Donnerstag', Fr: 'Freitag' };
@@ -64,19 +76,43 @@ function storeTable(names, t) {
   return added;
 }
 // Preis, Umweg und Abholzeit für eine Mitfahrt. taken = bereits bestätigte Mitfahrende (ohne die neue Person).
+// Flexible Route: Abholung am Wohnort, Preis = Umweg-km × ppd + gemeinsame km × ppk.
+// Feste Route: Einstieg am nächsten Haltepunkt (höchstens stopKm entfernt), kein Umweg, Preis = gemeinsame km × ppk.
 function quote(offer, riderPlace, dir, taken) {
   if (!ptOf(offer.place) || !ptOf(riderPlace)) return null;
-  var hS = legOf(offer.place, 'SCHOOL'), hr = legOf(offer.place, riderPlace), rS = legOf(riderPlace, 'SCHOOL');
-  var det = Math.max(0, hr.km + rS.km - hS.km), detMin = Math.max(0, Math.round(hr.min + rS.min - hS.min));
-  var shared = rS.km, viaR = hr.km + rS.km;
-  var drive = Math.round(rS.min) + 3;
-  var pick = dir === 'hin' ? fmtT(mins(offer.arr) - drive) : fmtT(mins(offer.back) + drive);
-  var riders = (taken || 0) + 1, capPer = viaR * CFG.cap / riders, want = shared * CFG.ppk;
+  var fixed = offer.route === 'fest', stops = offer.stops || [];
+  var hS = legOf(offer.place, 'SCHOOL'), det = 0, detMin = 0, shared, drive, at = riderPlace, stopKm = 0, viaR, real, hr = null;
+  if (fixed) {
+    var best = null;
+    stops.forEach(function (st) { if (!ptOf(st)) return; var k = kmBetween(ptOf(st), ptOf(riderPlace)) / 1.3; if (!best || k < best.k) best = { st: st, k: k }; });
+    if (!best) return null;
+    var sS = legOf(best.st, 'SCHOOL');
+    at = best.st; stopKm = best.k; shared = sS.km; drive = Math.round(sS.min); viaR = hS.km; real = hS.real && sS.real;
+  } else {
+    hr = legOf(offer.place, riderPlace); var rS = legOf(riderPlace, 'SCHOOL');
+    det = Math.max(0, hr.km + rS.km - hS.km); detMin = Math.max(0, Math.round(hr.min + rS.min - hS.min));
+    shared = rS.km; drive = Math.round(rS.min); viaR = hr.km + rS.km; real = hS.real && hr.real && rS.real;
+  }
+  var lA = lessonOf(arrL(offer)), lB = lessonOf(backL(offer));
+  var schoolArr = lA ? mins(lA[1]) - CFG.buf : 0, schoolDep = lB ? mins(lB[2]) + CFG.buf : 0;
+  var pick = dir === 'hin' ? fmtT(schoolArr - drive) : fmtT(schoolDep + drive);
+  // Abfahrt der fahrenden Person zu Hause (Hinweg) bzw. Ankunft zu Hause (Rückweg)
+  var homeT = dir === 'hin' ? fmtT(schoolArr - Math.round(fixed ? hS.min : (hr.min + legOf(riderPlace, 'SCHOOL').min))) : fmtT(schoolDep + Math.round(fixed ? hS.min : (hr.min + legOf(riderPlace, 'SCHOOL').min)));
+  var riders = (taken || 0) + 1, capPer = viaR * CFG.cap / riders;
+  var pDet = Math.round(det * CFG.ppd * 100) / 100, pShared = Math.round(shared * CFG.ppk * 100) / 100, want = pDet + pShared;
   var free = offer.free === true || offer.free === 'ja';
   var capped = !free && want > capPer;
   var price = free ? 0 : Math.floor(Math.min(want, capPer) * 10) / 10;
   var maxDet = +offer.maxDet || 10;
-  return { det: det, detMin: detMin, maxDet: maxDet, fits: detMin <= maxDet, price: price, pick: pick, capped: capped, riders: riders, shared: shared, real: hS.real && hr.real && rS.real };
+  var fits = fixed ? stopKm <= CFG.stopKm : detMin <= maxDet;
+  return { det: det, detMin: detMin, maxDet: maxDet, fits: fits, price: price, pick: pick, at: at, stopKm: stopKm, fixed: fixed, homeT: homeT,
+    schoolT: dir === 'hin' ? fmtT(schoolArr) : fmtT(schoolDep), pDet: pDet, pShared: pShared, want: Math.round(want * 100) / 100, capPer: Math.round(capPer * 100) / 100,
+    capped: capped, riders: riders, shared: shared, real: real };
+}
+// Passt ein Angebot zu einer Suche? Stunde gleich (genau) oder 1 Stunde Wartezeit (vorher da bzw. später zurück).
+function lessonGap(offer, dir, lesson) {
+  if (dir === 'hin') { if (!offer.arr && !offer.arrL) return -1; var g = +lesson - arrL(offer); return g >= 0 && g <= 1 ? g : -1; }
+  if (!offer.back && !offer.backL) return -1; var g2 = backL(offer) - +lesson; return g2 >= 0 && g2 <= 1 ? g2 : -1;
 }
 // Alle Termine (JJJJ-MM-TT) eines Wochentags zwischen from und to, jeweils einschließlich.
 function occurrences(dayName, from, to) {
