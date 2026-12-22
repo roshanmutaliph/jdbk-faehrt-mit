@@ -4,9 +4,9 @@ var SCHOOL = [50.9615, 6.933]; // Joseph-DuMont-Berufskolleg, Escher Str. 217
 // ppk: Preis je gemeinsam gefahrenem km, ppd: Preis je Umweg-km, cap: alle Mitfahrenden zusammen höchstens so viel je gefahrenem km (PBefG),
 // buf: Minuten Puffer vor Unterrichtsbeginn bzw. nach Unterrichtsende, stopKm: max. Entfernung zum Haltepunkt einer festen Route
 var CFG = { ppk: 0.10, ppd: 0.40, cap: 0.20, speed: 28, buf: 10, stopKm: 3 };
-// Stundenraster des JDBK – bitte mit dem echten Raster abgleichen: [Stunde, Beginn, Ende]
-var LESSONS = [[1, '07:45', '08:30'], [2, '08:30', '09:15'], [3, '09:30', '10:15'], [4, '10:15', '11:00'], [5, '11:15', '12:00'],
-  [6, '12:00', '12:45'], [7, '13:15', '14:00'], [8, '14:00', '14:45'], [9, '15:00', '15:45'], [10, '15:45', '16:30']];
+// Stundenraster des JDBK: [Stunde, Beginn, Ende]
+var LESSONS = [[1, '07:45', '08:30'], [2, '08:30', '09:15'], [3, '09:35', '10:20'], [4, '10:20', '11:05'], [5, '11:25', '12:10'],
+  [6, '12:10', '12:55'], [7, '13:15', '14:00'], [8, '14:00', '14:45'], [9, '14:45', '15:30'], [10, '15:30', '16:15']];
 function lessonOf(n) { for (var i = 0; i < LESSONS.length; i++) if (LESSONS[i][0] === +n) return LESSONS[i]; return null; }
 // Für ältere Angebote mit Uhrzeit: erste Stunde, die nach der Ankunft beginnt, bzw. letzte Stunde, die vor der Abfahrt endet.
 function lessonFromArr(t) { if (!t) return 0; for (var i = 0; i < LESSONS.length; i++) if (mins(LESSONS[i][1]) >= mins(t)) return LESSONS[i][0]; return LESSONS[LESSONS.length - 1][0]; }
