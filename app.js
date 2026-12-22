@@ -238,7 +238,8 @@
         <div style="margin:6px 0">${priceBox(m, 's' + m.o.id + q.dir, null, m.o.free ? d.name.split(' ')[0] : undefined)}</div>
         <div class="acts">${btn}<button class="ghost" data-act="chat" data-id="${m.o.userId}">Frage stellen</button></div></div>`;
     }).join('') || `<div class="empty">Gerade keine passende Fahrt. Speichere die Suche als Suchauftrag – du bekommst einen Hinweis, sobald jemand Passendes anbietet.</div>`;
-    h += `<div class="card soft"><b>Als Suchauftrag speichern</b><p class="mut">Du bekommst einen Hinweis in der App, sobald jemand eine passende Fahrt anbietet (${q.dir === 'hin' ? 'Hinweg' : 'Rückweg'}, ${q.dir === 'hin' ? 'vor' : 'nach'} der ${q.lesson}. Std., ab ${esc(q.from)}).</p><div class="acts"><button class="pri" data-act="reqsave" data-id="one">Nur ${DAYN[q.day]}s</button><button data-act="reqsave" data-id="all">Jeden Schultag</button></div></div>`;
+    const rd = q.rdays || (q.rdays = [q.day]);
+    h += `<div class="card soft"><b>Als Suchauftrag speichern</b><p class="mut">Du bekommst einen Hinweis in der App, sobald jemand eine passende Fahrt anbietet (${q.dir === 'hin' ? 'Hinweg' : 'Rückweg'}, ${q.dir === 'hin' ? 'vor' : 'nach'} der ${q.lesson}. Std., ab ${esc(q.from)}).</p><p style="font-size:14px;font-weight:600;margin:8px 0 4px">An welchen Tagen hast du Unterricht?</p><div class="days">${DAYS.map(x => `<button data-act="rday" data-id="${x}" class="${rd.indexOf(x) >= 0 ? 'on' : ''}" aria-pressed="${rd.indexOf(x) >= 0}">${x}</button>`).join('')}</div><p class="days-key">Grün: Schultag · Rot: kein Unterricht</p><div class="acts"><button class="pri" data-act="reqsave"${rd.length ? '' : ' disabled'}>Suchauftrag speichern</button></div></div>`;
     if ((S.requests || []).length) h += `<h3>Deine Suchaufträge</h3>` + S.requests.map(r => `<div class="card"><div class="row"><b>${r.dir === 'hin' ? 'Hinweg' : 'Rückweg'} ${lessonText(r.dir, r.lesson)}</b><span class="tag">${r.days.length === 5 ? 'Mo–Fr' : r.days.join(', ')}</span></div><p class="mut">ab ${esc(r.place)} · gespeichert am ${dmy(r.created.slice(0, 10))}</p><div class="acts"><button data-act="reqshow" data-id="${r.id}">Jetzt suchen</button><button class="ghost" data-act="reqend" data-id="${r.id}">Löschen</button></div></div>`).join('');
     return h;
   };
@@ -461,9 +462,10 @@
     if (a === 'dir') { UI.q.dir = id; UI.q.lesson = id === 'hin' ? 1 : 8; render(); }
     else if (a === 'book') { const o = offer(id); act('book', { offerId: id, day: UI.q.day, dir: UI.q.dir }, o && o.route === 'fest' && o.auto ? 'Du fährst mit – automatisch bestätigt' : 'Anfrage gesendet'); }
     else if (a === 'pinfo') { UI.pinfo = UI.pinfo === id ? null : id; render(); }
-    else if (a === 'reqsave') { const q = UI.q; act('request_create', Object.assign({ dir: q.dir, lesson: q.lesson, days: id === 'all' ? DAYS.slice() : [q.day] }, withCoords(q.from)), 'Suchauftrag gespeichert'); }
+    else if (a === 'rday') { const q = UI.q; q.rdays = q.rdays.indexOf(id) >= 0 ? q.rdays.filter(x => x !== id) : DAYS.filter(x => x === id || q.rdays.indexOf(x) >= 0); render(); }
+    else if (a === 'reqsave') { const q = UI.q; if (!q.rdays.length) { toast('Bitte mindestens einen Tag wählen.'); return; } act('request_create', Object.assign({ dir: q.dir, lesson: q.lesson, days: q.rdays }, withCoords(q.from)), 'Suchauftrag gespeichert'); }
     else if (a === 'reqend') act('request_end', { id }, 'Suchauftrag gelöscht');
-    else if (a === 'reqshow') { const r = S.requests.find(x => x.id === id); if (r) { UI.q = { from: r.place, day: r.days.indexOf(UI.q.day) >= 0 ? UI.q.day : r.days[0], dir: r.dir, lesson: r.lesson }; render(); window.scrollTo(0, 0); } }
+    else if (a === 'reqshow') { const r = S.requests.find(x => x.id === id); if (r) { UI.q = { from: r.place, day: r.days.indexOf(UI.q.day) >= 0 ? UI.q.day : r.days[0], dir: r.dir, lesson: r.lesson, rdays: r.days.slice() }; render(); window.scrollTo(0, 0); } }
     else if (a === 'droute') { UI.draft.route = id; render(); }
     else if (a === 'stoprm') { UI.draft.stops.splice(+id, 1); render(); }
     else if (a === 'calmenu') { UI.calMenu = UI.calMenu === id ? null : id; render(); }
@@ -493,7 +495,7 @@
     const t = e.target, i = t.id;
     if (t.tagName === 'SELECT' && t.value === '__other') { const f = $('#' + i + '-finder'); if (f) { f.hidden = false; $('#' + i + '-q').focus(); } return; }
     if (i === 'q-from') { UI.q.from = t.value; render(); }
-    else if (i === 'q-day') { UI.q.day = t.value; render(); }
+    else if (i === 'q-day') { UI.q.day = t.value; if (UI.q.rdays && UI.q.rdays.indexOf(t.value) < 0) UI.q.rdays = DAYS.filter(x => x === t.value || UI.q.rdays.indexOf(x) >= 0); render(); }
     else if (i === 'q-lesson') { UI.q.lesson = +t.value; render(); }
     else if (i === 'd-place') UI.draft.place = t.value;
     else if (i === 'd-arr') UI.draft.arrL = +t.value;
